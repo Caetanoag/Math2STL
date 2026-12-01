@@ -78,6 +78,7 @@ def main() -> None:
     thickness = tk.StringVar(value="2.0")
     resolution = tk.StringVar(value="250")
     mdf_thickness = tk.StringVar(value=str(DEFAULT_MDF_THICKNESS))
+    height_limits_field = tk.StringVar()
     preview = tk.BooleanVar(value=True)
     status = tk.StringVar()
 
@@ -90,13 +91,14 @@ def main() -> None:
             ("Espessura da base STL (mm)", thickness),
             ("Resolução (pontos por eixo)", resolution),
             ("Espessura do MDF (mm)", mdf_thickness),
+            ("Recorte Z (mín, máx, opcional)", height_limits_field),
         ),
     )
 
     x_scale, y_scale, z_scale = (tk.StringVar(value=str(value)) for value in UNIT_SCALE)
     scale_form = ttk.LabelFrame(form, text="Escala (mm por unidade)", padding=8)
     _add_fields(scale_form, (("X", x_scale), ("Y", y_scale), ("Z", z_scale)))
-    scale_form.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+    scale_form.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(8, 0))
 
     defaults = FittingOptions()
     use_fittings = tk.BooleanVar(value=False)
@@ -114,7 +116,7 @@ def main() -> None:
             ("Distância do centro à borda", edge_offset),
         ),
     )
-    fitting_form.grid(row=8, column=0, columnspan=2, sticky="ew")
+    fitting_form.grid(row=9, column=0, columnspan=2, sticky="ew")
     fitting_form.grid_remove()
 
     def toggle_fittings() -> None:
@@ -125,7 +127,7 @@ def main() -> None:
 
     ttk.Checkbutton(
         form, text="Adicionar encaixes", variable=use_fittings, command=toggle_fittings
-    ).grid(row=7, column=0, sticky="w", pady=(8, 0))
+    ).grid(row=8, column=0, sticky="w", pady=(8, 0))
 
     def generate() -> None:
         status.set("")
@@ -142,6 +144,8 @@ def main() -> None:
 
             mdf_mm = float(mdf_thickness.get())
             scale = (float(x_scale.get()), float(y_scale.get()), float(z_scale.get()))
+            z_limits = height_limits_field.get().strip()
+            height_limits = parse_range(z_limits, "Z") if z_limits else None
             fittings = _read_fittings(
                 use_fittings.get(),
                 pin_diameter.get(),
@@ -167,18 +171,19 @@ def main() -> None:
             mdf_thickness=mdf_mm,
             fittings=fittings,
             scale=scale,
+            height_limits=height_limits,
             dispatch_preview=previews.append,
         )
         on_done = partial(_finish_generation, generate_button, status, previews)
         _wait_for_export(root, result, on_done)
 
     ttk.Checkbutton(form, text="Abrir pré-visualização 3D", variable=preview).grid(
-        row=9, column=0, sticky="w", pady=(10, 0)
+        row=10, column=0, sticky="w", pady=(10, 0)
     )
     generate_button = ttk.Button(form, text="Gerar STL e DXF", command=generate)
-    generate_button.grid(row=9, column=1, sticky="e", pady=(10, 0))
+    generate_button.grid(row=10, column=1, sticky="e", pady=(10, 0))
     ttk.Label(form, textvariable=status, wraplength=400).grid(
-        row=10, column=0, columnspan=2, sticky="w", pady=(10, 0)
+        row=11, column=0, columnspan=2, sticky="w", pady=(10, 0)
     )
 
     with ThreadPoolExecutor(max_workers=1) as executor:
