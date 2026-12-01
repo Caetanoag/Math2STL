@@ -16,6 +16,20 @@ Enter an equation such as `f(x, y) = sin(x) * cos(y)` and click **Gerar STL e DX
 The files are saved under `equations/`. Clear **Abrir pré-visualização 3D** to
 export without opening the 3D viewer.
 
+## Domain and physical scale
+
+The X and Y domains determine where the equation is sampled. The X, Y, and Z
+scales are millimeters per mathematical unit. Set all three to the same value to
+keep the surface proportions, or set them independently to change the proportions.
+The default is 1 mm per unit on every axis. For example, a domain from -4 to 6
+with an X scale of 3 produces a 30 mm-wide model.
+
+Use the **Escala (mm por unidade)** fields in the desktop interface or the
+`--scale-x`, `--scale-y`, and `--scale-z` command-line options. The MDF guide
+follows the physical footprint. Base thickness, pin dimensions, clearances, and
+pin offsets are already in millimeters and are independent of these scales.
+Exports with custom scales use a scale suffix in their output directory.
+
 ## Mounting pins
 
 Select **Adicionar encaixes** in the desktop interface or run the terminal
