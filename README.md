@@ -1,6 +1,6 @@
-# Math2SQL
+# Math2STL
 
-Generate SQL figures from equations
+Generate STL figures from equations
 
 ## Desktop interface
 
