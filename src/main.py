@@ -161,6 +161,7 @@ def generate_project_files(
     mdf_thickness: float = DEFAULT_MDF_THICKNESS,
     scale: tuple[float, float, float] = UNIT_SCALE,
     dispatch_preview: Callable[[Callable[[], None]], None] | None = None,
+    height_limits: tuple[float, float] | None = None,
 ) -> Path:
     func_name, var_names, expr, _, _ = parse_equation(equation_str)
 
@@ -188,7 +189,12 @@ def generate_project_files(
     scale_suffix = ""
     if scale != UNIT_SCALE:
         scale_suffix = "-scale-" + "x".join(str(float(factor)) for factor in scale)
-    output_dir = Path(f"equations/equation-{safe_eq_name}{scale_suffix}")
+    height_suffix = (
+        "-z-" + "to".join(str(float(height)) for height in height_limits)
+        if height_limits is not None
+        else ""
+    )
+    output_dir = Path(f"equations/equation-{safe_eq_name}{scale_suffix}{height_suffix}")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     stl_path = output_dir / f"{func_name}_{safe_eq_name}.stl"
@@ -207,6 +213,7 @@ def generate_project_files(
         pin_diameter=fittings.pin_diameter if fittings is not None else 0.0,
         pin_height=pin_height,
         scale=scale,
+        height_limits=height_limits,
     )
 
     margin_mm = 12.0
@@ -275,6 +282,13 @@ def main() -> None:
     parser.add_argument("--scale-x", type=float, default=UNIT_SCALE[0])
     parser.add_argument("--scale-y", type=float, default=UNIT_SCALE[1])
     parser.add_argument("--scale-z", type=float, default=UNIT_SCALE[2])
+    parser.add_argument(
+        "--height-limits",
+        nargs=2,
+        type=float,
+        metavar=("MIN", "MAX"),
+        help="recorta alturas finitas antes da escala Z",
+    )
     args = parser.parse_args()
     fittings = None
     if args.fittings:
@@ -307,8 +321,12 @@ def main() -> None:
         fittings=fittings,
         mdf_thickness=args.mdf_thickness,
         scale=(args.scale_x, args.scale_y, args.scale_z),
+        height_limits=tuple(args.height_limits) if args.height_limits else None,
     )
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ValueError as error:
+        raise SystemExit(f"Erro: {error}") from None

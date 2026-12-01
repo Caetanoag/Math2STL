@@ -6,6 +6,7 @@ import pyvista as pv
 import sympy as sp
 
 from src.mesh_geometry import circular_rim, triangulate_profile, validate_closed_solid
+from src.surface_domain import sample_heights
 
 BODY_BOTTOM_Z = "body_bottom_z"
 UNIT_SCALE = (1.0, 1.0, 1.0)
@@ -28,36 +29,6 @@ def scaled_ranges(
         raise ValueError("Os intervalos físicos devem ser crescentes e caber no STL.")
 
     return physical_x, physical_y
-
-
-def _sample_surface(
-    expr: sp.Expr,
-    vars_list: list[str] | list[sp.Symbol],
-    x_range: tuple[float, float],
-    y_range: tuple[float, float],
-    num_points: int,
-    z_scale: float,
-) -> np.ndarray[tuple[int, int], np.dtype[np.float32]]:
-    x_sym, y_sym = [sp.Symbol(str(v)) for v in vars_list]
-    domain_x, domain_y = np.meshgrid(
-        np.linspace(*x_range, num_points), np.linspace(*y_range, num_points)
-    )
-    evaluate = sp.lambdify((x_sym, y_sym), expr, modules=["numpy"])
-    values = np.asarray(evaluate(domain_x, domain_y))
-
-    if z_scale != 1.0:
-        with np.errstate(over="ignore", invalid="ignore"):
-            scaled = values * z_scale
-        too_large = np.abs(scaled) > np.finfo(np.float32).max
-        if np.any(np.isfinite(values) & too_large):
-            raise ValueError("A escala Z gera alturas fora do formato STL.")
-        values = scaled
-
-    heights = np.broadcast_to(values, domain_x.shape).astype(np.float32)
-    return cast(
-        np.ndarray[tuple[int, int], np.dtype[np.float32]],
-        np.nan_to_num(heights, nan=0.0, posinf=0.0, neginf=0.0),
-    )
 
 
 def _build_pinned_base(
@@ -101,12 +72,15 @@ def export_stl_pyvista(
     pin_diameter: float = 0.0,
     pin_height: float = 0.0,
     scale: tuple[float, float, float] = UNIT_SCALE,
+    height_limits: tuple[float, float] | None = None,
 ) -> pv.PolyData:
     """Sample in the mathematical domain and export with pins positioned in mm."""
     if len(vars_list) != 2:
         raise ValueError(f"Esperadas 2 variáveis, recebeu {len(vars_list)}.")
     if num_points < 2:
         raise ValueError("O STL requer ao menos dois pontos por eixo.")
+    if not isfinite(base_thickness) or base_thickness <= 0:
+        raise ValueError("A espessura da base STL deve ser positiva e finita.")
 
     physical_x, physical_y = scaled_ranges(x_range, y_range, scale)
     x_vals = np.linspace(*physical_x, num_points, dtype=np.float32)
@@ -114,9 +88,16 @@ def export_stl_pyvista(
     if np.any(x_vals[1:] <= x_vals[:-1]) or np.any(y_vals[1:] <= y_vals[:-1]):
         raise ValueError("A escala e a resolução excedem a precisão do STL.")
 
+    x_sym, y_sym = (sp.Symbol(str(variable)) for variable in vars_list)
+    z = sample_heights(
+        expr, (x_sym, y_sym), x_range, y_range, num_points, scale[2], height_limits
+    )
+    top_min = float(z.min())
+    bottom_z = top_min - base_thickness
+    if bottom_z < -float(np.finfo(np.float32).max) or np.float32(bottom_z) >= top_min:
+        raise ValueError("A espessura da base STL excede a precisão do modelo.")
+
     x, y = np.meshgrid(x_vals, y_vals)
-    z = _sample_surface(expr, vars_list, x_range, y_range, num_points, scale[2])
-    z_min = float(np.min(z)) - base_thickness
 
     top_grid = pv.StructuredGrid(x, y, z)
     top = top_grid.extract_surface(algorithm="dataset_surface").triangulate()
@@ -128,23 +109,21 @@ def export_stl_pyvista(
         non_manifold_edges=False,
     )
     walls = boundary.extrude((0.0, 0.0, -1.0), capping=False)
-    walls.points[boundary.n_points :, 2] = z_min
+    walls.points[boundary.n_points :, 2] = bottom_z
     if pin_centers:
         # Use the Z coordinate already stored on the wall seam at STL precision.
         body_bottom_z = float(walls.points[boundary.n_points, 2])
-        if body_bottom_z >= z.min():
-            raise ValueError("A espessura da base deve ser positiva no STL.")
         underside = _build_pinned_base(
             boundary, body_bottom_z, pin_centers, pin_diameter, pin_height
         )
     else:
-        bot_grid = pv.StructuredGrid(x, y, np.full_like(z, z_min))
+        bot_grid = pv.StructuredGrid(x, y, np.full_like(z, bottom_z))
         bottom = bot_grid.extract_surface(algorithm="dataset_surface").triangulate()
         underside = [bottom]
 
     solid = pv.merge([top, *underside, walls.triangulate()]).clean()
+    validate_closed_solid(solid, "O STL")
     if pin_centers:
-        validate_closed_solid(solid, "O STL com encaixes")
         solid.field_data[BODY_BOTTOM_Z] = [body_bottom_z]
     solid = cast(
         pv.PolyData,

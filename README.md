@@ -30,6 +30,21 @@ follows the physical footprint. Base thickness, pin dimensions, clearances, and
 pin offsets are already in millimeters and are independent of these scales.
 Exports with custom scales use a scale suffix in their output directory.
 
+## Domain errors and height limits
+
+The exporter checks for real, finite heights at mesh nodes and cell midpoints.
+It also checks denominator zero crossings, trigonometric poles, and changes in
+discrete functions or `Piecewise` branches. A detected problem stops the export
+and reports the mathematical coordinates when available. Branch changes are
+rejected conservatively, even when two branches might meet continuously.
+The checks are numerical and may miss features smaller than the probe spacing.
+
+The optional **Recorte Z** field or `--height-limits MIN MAX` caps finite heights
+in mathematical units before applying the Z scale. Invalid values and detected
+discontinuities still stop the export. Clipped exports get a separate directory.
+Equations support scalar arithmetic, powers, implicit multiplication, and
+standard mathematical functions such as `sin`, `sqrt`, `log`, and `abs` (`Abs`).
+
 ## Mounting pins
 
 Select **Adicionar encaixes** in the desktop interface or run the terminal
