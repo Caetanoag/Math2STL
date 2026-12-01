@@ -19,6 +19,7 @@ from src.parser import parse_equation
 from src.stl_exporter import (
     BODY_BOTTOM_Z,
     UNIT_SCALE,
+    VOLUME_MM3,
     export_stl_pyvista,
     scaled_ranges,
 )
@@ -162,6 +163,7 @@ def generate_project_files(
     scale: tuple[float, float, float] = UNIT_SCALE,
     dispatch_preview: Callable[[Callable[[], None]], None] | None = None,
     height_limits: tuple[float, float] | None = None,
+    report_measurements: Callable[[str], None] = print,
 ) -> Path:
     func_name, var_names, expr, _, _ = parse_equation(equation_str)
 
@@ -245,10 +247,14 @@ def generate_project_files(
     )
 
     print(f"[3/3] Concluído! Arquivos salvos em '{output_dir.resolve()}'")
-    print(
-        f"      Dimensões do modelo: {width_mm:.1f} x {depth_mm:.1f} mm | "
-        f"Manifold: {solid_mesh.is_manifold} | "
-        f"Arestas abertas: {solid_mesh.n_open_edges}"
+    bounds = solid_mesh.bounds
+    width = bounds.x_max - bounds.x_min
+    depth = bounds.y_max - bounds.y_min
+    height = bounds.z_max - bounds.z_min
+    volume = float(solid_mesh.field_data[VOLUME_MM3][0])
+    report_measurements(
+        f"Dimensões do STL {width:.4g} × {depth:.4g} × {height:.4g} mm\n"
+        f"Volume {volume:.4g} mm³"
     )
 
     if preview:
