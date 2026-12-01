@@ -9,6 +9,7 @@ from ezdxf.addons import text2path
 from ezdxf.addons.importer import Importer
 from ezdxf.document import Drawing
 from ezdxf.entities import Hatch
+from ezdxf.entities.circle import Circle
 from ezdxf.entities.dxfgfx import DXFGraphic
 from ezdxf.entities.insert import Insert
 from ezdxf.entities.text import Text
@@ -16,6 +17,18 @@ from ezdxf.enums import TextEntityAlignment
 from ezdxf.filemanagement import new as ezdxf_new
 from ezdxf.filemanagement import readfile as ezdxf_readfile
 from ezdxf.layouts.layout import Modelspace
+from numpy.typing import NDArray
+
+from src.mesh_geometry import circular_rim, triangulate_profile, validate_closed_solid
+
+DEFAULT_MDF_THICKNESS = 3.0
+FITTING_CUT_LAYER = "CORTE_ENCAIXES"
+
+
+def model_origin_on_board(
+    margin_mm: float, footer_height_mm: float
+) -> tuple[float, float]:
+    return margin_mm, margin_mm + footer_height_mm
 
 
 def export_mdf_base_dxf(
@@ -29,7 +42,11 @@ def export_mdf_base_dxf(
     logo_dxf_path: str | None = None,
     logo_scale: float | None = None,
     draw_model_guide: bool = True,
+    *,
+    hole_centers: tuple[tuple[float, float], ...] = (),
+    hole_diameter: float = 0.0,
 ) -> None:
+    """Export the board; hole centers are relative to the model's lower-left corner."""
     model_w, model_h = model_size_mm
     has_logo = bool(logo_dxf_path and Path(logo_dxf_path).exists())
     has_ranges = bool(ranges_text)
@@ -45,6 +62,7 @@ def export_mdf_base_dxf(
     doc.layers.add("GRAVACAO_TEXTO", color=5)
     doc.layers.add("GRAVACAO_LOGO", color=3)
     doc.layers.add("GUIA_POSICAO", color=8)
+    model_x, model_y = model_origin_on_board(margin_mm, footer_height_mm)
 
     if "TEXTO_LASER" not in doc.styles:
         doc.styles.add("TEXTO_LASER", font="arial.ttf")
@@ -62,13 +80,22 @@ def export_mdf_base_dxf(
     if draw_model_guide:
         _add_rounded_rect(
             msp=msp,
-            x=margin_mm,
-            y=margin_mm + footer_height_mm,
+            x=model_x,
+            y=model_y,
             width=model_w,
             height=model_h,
             radius=0.0,
             layer="GUIA_POSICAO",
         )
+
+    if hole_centers:
+        doc.layers.add(FITTING_CUT_LAYER, color=1)
+        for x, y in hole_centers:
+            msp.add_circle(
+                (model_x + x, model_y + y),
+                radius=hole_diameter / 2.0,
+                dxfattribs={"layer": FITTING_CUT_LAYER},
+            )
 
     eq_y, ranges_y, logo_y, max_logo_h = _compute_footer_layout(
         margin_mm=margin_mm,
@@ -150,7 +177,7 @@ def _add_vector_text(
     height: float,
     layer: str,
 ) -> None:
-    """Gera contornos fechados (LWPOLYLINE) e preenchimento (HATCH) com ilhas preservadas."""
+    """Generate closed LWPOLYLINE outlines and HATCH fills with islands preserved."""
     temp_text = msp.add_text(
         text,
         height=height,
@@ -266,15 +293,24 @@ def _extract_entity_paths(entity: DXFGraphic) -> list[ezdxf_path.Path]:
 
 def load_dxf_for_preview(
     dxf_path: str,
-    mdf_thickness: float = 3.0,
+    mdf_thickness: float = DEFAULT_MDF_THICKNESS,
 ) -> tuple[pv.PolyData | None, pv.PolyData]:
-    """Lê o DXF e retorna a placa MDF extrudada e as linhas de gravação."""
+    """Read the DXF and return the extruded board and engraving lines."""
     doc = ezdxf_readfile(dxf_path)
-    board_mesh: pv.PolyData | None = None
+    outline: NDArray[np.float64] | None = None
+    openings: list[pv.PolyData] = []
     engraving_lines: list[pv.PolyData] = []
 
     for entity in doc.modelspace():
         layer = entity.dxf.layer
+        if layer == FITTING_CUT_LAYER:
+            if entity.dxftype() != "CIRCLE":
+                raise ValueError(f"A camada {FITTING_CUT_LAYER} deve conter círculos.")
+            circle = cast(Circle, entity)
+            center = circle.dxf.center
+            openings.append(circular_rim((center.x, center.y, 0.0), circle.dxf.radius))
+            continue
+
         for p in _extract_entity_paths(entity):
             vertices = [(v.x, v.y, 0.0) for v in p.flattening(distance=0.05)]
             if len(vertices) < 2:
@@ -282,16 +318,39 @@ def load_dxf_for_preview(
 
             pts = np.array(vertices, dtype=np.float64)
             if layer == "CORTE_EXTERNO" and len(pts) >= 3:
-                if np.allclose(pts[0], pts[-1]):
-                    pts = pts[:-1]
-                poly = pv.PolyData(pts)
-                poly.faces = np.hstack([[len(pts)], np.arange(len(pts))])
-                board_mesh = poly.triangulate().extrude(
-                    (0.0, 0.0, -mdf_thickness), capping=True
-                )
+                outline = pts[:-1] if np.allclose(pts[0], pts[-1]) else pts
             else:
                 pts[:, 2] = 0.05
                 engraving_lines.append(pv.lines_from_points(pts))
 
+    board_mesh = _extrude_board(outline, openings, mdf_thickness)
     engravings = pv.merge(engraving_lines) if engraving_lines else pv.PolyData()
     return board_mesh, engravings
+
+
+def _extrude_board(
+    outline: NDArray[np.float64] | None,
+    openings: list[pv.PolyData],
+    mdf_thickness: float,
+) -> pv.PolyData | None:
+    if outline is None:
+        return None
+    if openings:
+        board_profile = triangulate_profile(
+            pv.lines_from_points(outline, close=True), openings
+        )
+    else:
+        board_profile = pv.PolyData(outline)
+        board_profile.faces = np.hstack([[len(outline)], np.arange(len(outline))])
+        board_profile = board_profile.triangulate()
+
+    board = cast(
+        pv.PolyData, board_profile.extrude((0.0, 0.0, -mdf_thickness), capping=True)
+    )
+    if openings:
+        board = board.triangulate()
+        validate_closed_solid(board, "A base MDF com encaixes")
+        board.compute_normals(
+            consistent_normals=True, auto_orient_normals=True, inplace=True
+        )
+    return board

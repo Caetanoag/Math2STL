@@ -1,12 +1,56 @@
 import re
+from argparse import ArgumentParser
+from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 
 import pyvista as pv
 
-from src.dxf_exporter import export_mdf_base_dxf, load_dxf_for_preview
+from src.dxf_exporter import (
+    DEFAULT_MDF_THICKNESS,
+    export_mdf_base_dxf,
+    load_dxf_for_preview,
+    model_origin_on_board,
+)
 from src.parser import parse_equation
-from src.stl_exporter import export_stl_pyvista
+from src.stl_exporter import BODY_BOTTOM_Z, export_stl_pyvista
+
+
+@dataclass(frozen=True)
+class FittingOptions:
+    """Mounting dimensions in mm. The pin height defaults to the MDF thickness."""
+
+    pin_diameter: float = 4.0
+    diametral_clearance: float = 0.2
+    pin_height: float | None = None
+    edge_offset: float = 5.0
+
+    @property
+    def hole_diameter(self) -> float:
+        return self.pin_diameter + self.diametral_clearance
+
+
+def _fitting_centers(
+    width: float, depth: float, fittings: FittingOptions, pin_height: float
+) -> tuple[tuple[float, float], ...]:
+    offset = fittings.edge_offset
+    if not all(
+        isfinite(value) and value > 0
+        for value in (width, depth, fittings.pin_diameter, pin_height, offset)
+    ):
+        raise ValueError("As dimensões do modelo e dos pinos devem ser positivas.")
+    clearance = fittings.diametral_clearance
+    if not isfinite(clearance) or clearance < 0:
+        raise ValueError("A folga diametral deve ser finita e maior ou igual a zero.")
+
+    if offset <= fittings.hole_diameter / 2.0:
+        raise ValueError("Os furos devem ficar inteiramente dentro do modelo.")
+    if min(width, depth) - 2.0 * offset <= fittings.hole_diameter:
+        raise ValueError("O modelo é pequeno demais para separar os quatro encaixes.")
+
+    return tuple(
+        (x, y) for x in (offset, width - offset) for y in (offset, depth - offset)
+    )
 
 
 def preview_assembly(
@@ -16,15 +60,18 @@ def preview_assembly(
     y_range: tuple[float, float],
     margin_mm: float = 12.0,
     footer_height_mm: float = 34.0,
-    mdf_thickness: float = 3.0,
+    mdf_thickness: float = DEFAULT_MDF_THICKNESS,
 ) -> None:
     board_mesh, engravings = load_dxf_for_preview(dxf_path, mdf_thickness=mdf_thickness)
 
     aligned_stl = solid_mesh.copy()
-    z_bottom = float(aligned_stl.bounds[4])
+    z_bottom = float(aligned_stl.bounds.z_min)
+    if BODY_BOTTOM_Z in aligned_stl.field_data:
+        z_bottom = float(aligned_stl.field_data[BODY_BOTTOM_Z][0])
 
-    dx = margin_mm - x_range[0]
-    dy = (margin_mm + footer_height_mm) - y_range[0]
+    model_x, model_y = model_origin_on_board(margin_mm, footer_height_mm)
+    dx = model_x - x_range[0]
+    dy = model_y - y_range[0]
     dz = -z_bottom
 
     aligned_stl.translate((dx, dy, dz), inplace=True)
@@ -100,13 +147,30 @@ def generate_project_files(
     base_thickness: float = 2.0,
     logo_dxf_path: str | None = "assets/logo.dxf",
     preview: bool = True,
+    *,
+    fittings: FittingOptions | None = None,
+    mdf_thickness: float = DEFAULT_MDF_THICKNESS,
 ) -> Path:
-    func_name, var_names, expr, raw_rhs, _ = parse_equation(equation_str)
+    func_name, var_names, expr, _, _ = parse_equation(equation_str)
 
     if len(var_names) != 2:
         raise ValueError(
-            f"O fluxo STL + Base MDF requer 2 variáveis (ex: f(x, y)). Recebido: {var_names}"
+            "O fluxo STL + Base MDF requer 2 variáveis (ex: f(x, y)). "
+            f"Recebido: {var_names}"
         )
+
+    if not isfinite(mdf_thickness) or mdf_thickness <= 0:
+        raise ValueError("A espessura do MDF deve ser positiva e finita.")
+
+    width_mm = float(x_range[1] - x_range[0])
+    depth_mm = float(y_range[1] - y_range[0])
+    centers: tuple[tuple[float, float], ...] = ()
+    pin_height = 0.0
+    if fittings is not None:
+        pin_height = (
+            mdf_thickness if fittings.pin_height is None else fittings.pin_height
+        )
+        centers = _fitting_centers(width_mm, depth_mm, fittings, pin_height)
 
     safe_eq_name = sanitize_filename(equation_str)
     output_dir = Path(f"equations/equation-{safe_eq_name}")
@@ -124,10 +188,11 @@ def generate_project_files(
         y_range=y_range,
         num_points=num_points,
         base_thickness=base_thickness,
+        pin_centers=tuple((x + x_range[0], y + y_range[0]) for x, y in centers),
+        pin_diameter=fittings.pin_diameter if fittings is not None else 0.0,
+        pin_height=pin_height,
     )
 
-    width_mm = float(x_range[1] - x_range[0])
-    depth_mm = float(y_range[1] - y_range[0])
     margin_mm = 12.0
     footer_height_mm = 34.0
 
@@ -152,12 +217,15 @@ def generate_project_files(
         ranges_text=ranges_label,
         logo_dxf_path=valid_logo,
         logo_scale=None,
+        hole_centers=centers,
+        hole_diameter=fittings.hole_diameter if fittings is not None else 0.0,
     )
 
     print(f"[3/3] Concluído! Arquivos salvos em '{output_dir.resolve()}'")
     print(
         f"      Dimensões do modelo: {width_mm:.1f} x {depth_mm:.1f} mm | "
-        f"Manifold: {solid_mesh.is_manifold} | Arestas abertas: {solid_mesh.n_open_edges}"
+        f"Manifold: {solid_mesh.is_manifold} | "
+        f"Arestas abertas: {solid_mesh.n_open_edges}"
     )
 
     if preview:
@@ -168,13 +236,31 @@ def generate_project_files(
             y_range=y_range,
             margin_mm=margin_mm,
             footer_height_mm=footer_height_mm,
-            mdf_thickness=3.0,
+            mdf_thickness=mdf_thickness,
         )
 
     return output_dir
 
 
-if __name__ == "__main__":
+def main() -> None:
+    defaults = FittingOptions()
+    parser = ArgumentParser(description="Gera um STL e sua base MDF em DXF.")
+    parser.add_argument("--fittings", action="store_true", help="adiciona os encaixes")
+    parser.add_argument("--mdf-thickness", type=float, default=DEFAULT_MDF_THICKNESS)
+    parser.add_argument("--pin-diameter", type=float, default=defaults.pin_diameter)
+    parser.add_argument("--clearance", type=float, default=defaults.diametral_clearance)
+    parser.add_argument("--pin-height", type=float)
+    parser.add_argument("--edge-offset", type=float, default=defaults.edge_offset)
+    args = parser.parse_args()
+    fittings = None
+    if args.fittings:
+        fittings = FittingOptions(
+            pin_diameter=args.pin_diameter,
+            diametral_clearance=args.clearance,
+            pin_height=args.pin_height,
+            edge_offset=args.edge_offset,
+        )
+
     print("=== math2stl ===")
     equacao = (
         input("Equação [padrão f(x, y) = 4 * sin(x/4) * cos(y/4)]: ").strip()
@@ -194,4 +280,10 @@ if __name__ == "__main__":
         base_thickness=espessura_base,
         logo_dxf_path="assets/logo.dxf",
         preview=True,
+        fittings=fittings,
+        mdf_thickness=args.mdf_thickness,
     )
+
+
+if __name__ == "__main__":
+    main()
