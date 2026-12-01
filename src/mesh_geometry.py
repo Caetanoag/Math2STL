@@ -1,7 +1,9 @@
+from math import isfinite
 from typing import cast
 
 import numpy as np
 import pyvista as pv
+from vtkmodules.vtkFiltersCore import vtkPolyDataEdgeConnectivityFilter
 
 
 def circular_rim(center: tuple[float, float, float], radius: float) -> pv.PolyData:
@@ -53,11 +55,68 @@ def triangulate_profile(
     return profile
 
 
-def validate_closed_solid(mesh: pv.PolyData, label: str) -> None:
-    if not mesh.is_all_triangles or not mesh.is_manifold:
-        raise ValueError(f"{label} deve ser uma malha triangular fechada e manifold.")
+def _check_closed_topology(mesh: pv.PolyData, label: str) -> None:
+    defective_edges = mesh.n_open_edges
+    if defective_edges:
+        open_edges = mesh.extract_feature_edges(
+            boundary_edges=True,
+            non_manifold_edges=False,
+            manifold_edges=False,
+            feature_edges=False,
+        ).n_lines
+        non_manifold_edges = defective_edges - open_edges
+        raise ValueError(
+            f"{label} tem {open_edges} arestas abertas e "
+            f"{non_manifold_edges} arestas não manifold."
+        )
+
+    connectivity = vtkPolyDataEdgeConnectivityFilter()
+    connectivity.SetInputData(mesh)
+    connectivity.SetExtractionModeToAllRegions()
+    connectivity.Update()
+    regions = connectivity.GetNumberOfExtractedRegions()
+    if regions != 1:
+        raise ValueError(f"{label} tem {regions} componentes sem arestas em comum.")
+
+
+def _oriented_volume(mesh: pv.PolyData, label: str) -> float:
+    faces = mesh.regular_faces
+    starts = faces.ravel()
+    ends = np.roll(faces, -1, axis=1).ravel()
+    order = np.lexsort((np.maximum(starts, ends), np.minimum(starts, ends)))
+    forward = np.less(starts, ends)[order]
+    # The topology check guarantees exactly two directed entries per edge.
+    if np.any(forward[::2] == forward[1::2]):
+        raise ValueError(f"{label} contém faces com orientação inconsistente.")
+
+    points = np.asarray(mesh.points, dtype=np.float64)
+    first = points[faces[:, 0]]
+    edges_u = points[faces[:, 1]] - first
+    edges_v = points[faces[:, 2]] - first
+    # Translate the origin near the mesh before summing signed tetrahedral volumes.
+    normals = np.cross(edges_u, edges_v)
+    volume = float(np.einsum("ij,ij->", first - points[0], normals)) / 6
+    if volume < 0:
+        raise ValueError(f"{label} tem faces orientadas para dentro.")
+    if not isfinite(volume) or volume == 0:
+        raise ValueError(f"{label} deve ter volume positivo e finito.")
+    return volume
+
+
+def validate_closed_solid(
+    mesh: pv.PolyData, label: str, *, orient: bool = False
+) -> float:
+    """Return the volume of an outward shell, optionally orienting it in place."""
+    if not mesh.is_all_triangles:
+        raise ValueError(f"{label} deve conter apenas faces triangulares.")
+    if not np.all(np.isfinite(mesh.points)):
+        raise ValueError(f"{label} contém coordenadas não finitas.")
     areas = mesh.compute_cell_sizes(length=False, volume=False)["Area"]
     if not np.all(np.isfinite(areas) & (areas > 0)):
         raise ValueError(f"{label} contém triângulos degenerados.")
-    if mesh.connectivity("largest", label_regions=False).n_cells != mesh.n_cells:
-        raise ValueError(f"{label} deve formar um único sólido conectado.")
+    _check_closed_topology(mesh, label)
+    if orient:
+        mesh.compute_normals(
+            consistent_normals=True, auto_orient_normals=True, inplace=True
+        )
+    return _oriented_volume(mesh, label)

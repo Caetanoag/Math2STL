@@ -9,6 +9,7 @@ from src.mesh_geometry import circular_rim, triangulate_profile, validate_closed
 from src.surface_domain import sample_heights
 
 BODY_BOTTOM_Z = "body_bottom_z"
+VOLUME_MM3 = "volume_mm3"
 UNIT_SCALE = (1.0, 1.0, 1.0)
 
 
@@ -121,14 +122,11 @@ def export_stl_pyvista(
         bottom = bot_grid.extract_surface(algorithm="dataset_surface").triangulate()
         underside = [bottom]
 
-    solid = pv.merge([top, *underside, walls.triangulate()]).clean()
-    validate_closed_solid(solid, "O STL")
+    solid = cast(pv.PolyData, pv.merge([top, *underside, walls.triangulate()]).clean())
+    volume = validate_closed_solid(solid, "O STL", orient=True)
+    solid.field_data[VOLUME_MM3] = [volume]
     if pin_centers:
         solid.field_data[BODY_BOTTOM_Z] = [body_bottom_z]
-    solid = cast(
-        pv.PolyData,
-        solid.compute_normals(consistent_normals=True, auto_orient_normals=True),
-    )
 
     solid.save(output_path)
     return solid

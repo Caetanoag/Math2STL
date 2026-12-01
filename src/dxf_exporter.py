@@ -349,8 +349,5 @@ def _extrude_board(
     )
     if openings:
         board = board.triangulate()
-        validate_closed_solid(board, "A base MDF com encaixes")
-        board.compute_normals(
-            consistent_normals=True, auto_orient_normals=True, inplace=True
-        )
+        validate_closed_solid(board, "A base MDF com encaixes", orient=True)
     return board
