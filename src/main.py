@@ -1,4 +1,5 @@
 import re
+from math import isfinite
 from pathlib import Path
 
 import pyvista as pv
@@ -58,12 +59,7 @@ def sanitize_filename(text: str) -> str:
     return clean or "custom"
 
 
-def _prompt_range(label: str, default: tuple[float, float]) -> tuple[float, float]:
-    """Lê um intervalo 'min, max' no terminal ou retorna o padrão."""
-    raw = input(f"{label} [padrão {default[0]}, {default[1]}]: ").strip()
-    if not raw:
-        return default
-
+def parse_range(raw: str, label: str) -> tuple[float, float]:
     parts = [p.strip() for p in raw.replace(";", ",").split(",") if p.strip()]
     if len(parts) != 2:
         raise ValueError(
@@ -71,11 +67,19 @@ def _prompt_range(label: str, default: tuple[float, float]) -> tuple[float, floa
         )
 
     low, high = float(parts[0]), float(parts[1])
+    if not isfinite(low) or not isfinite(high):
+        raise ValueError(f"Os limites de {label} devem ser finitos.")
     if low >= high:
         raise ValueError(
             f"O valor mínimo ({low}) deve ser menor que o máximo ({high})."
         )
     return (low, high)
+
+
+def _prompt_range(label: str, default: tuple[float, float]) -> tuple[float, float]:
+    """Lê um intervalo 'min, max' no terminal ou retorna o padrão."""
+    raw = input(f"{label} [padrão {default[0]}, {default[1]}]: ").strip()
+    return parse_range(raw, label) if raw else default
 
 
 def _prompt_float(label: str, default: float) -> float:
