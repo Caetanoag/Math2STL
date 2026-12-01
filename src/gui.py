@@ -48,11 +48,13 @@ def _finish_generation(
     button: ttk.Button,
     status: tk.StringVar,
     previews: list[Callable[[], None]],
+    measurements: list[str],
     result: Future[Path],
 ) -> None:
     try:
         output_dir = result.result()
-        status.set(f"Arquivos salvos em {output_dir.resolve()}")
+        saved = f"Arquivos salvos em {output_dir.resolve()}"
+        status.set("\n".join((saved, *measurements)))
         for show in previews:
             show()
     except Exception as error:
@@ -160,6 +162,7 @@ def main() -> None:
         generate_button.state(["disabled"])
         status.set("Gerando arquivos…")
         previews: list[Callable[[], None]] = []
+        measurements: list[str] = []
         result = executor.submit(
             generate_project_files,
             equation_str=equation.get().strip(),
@@ -173,8 +176,11 @@ def main() -> None:
             scale=scale,
             height_limits=height_limits,
             dispatch_preview=previews.append,
+            report_measurements=measurements.append,
         )
-        on_done = partial(_finish_generation, generate_button, status, previews)
+        on_done = partial(
+            _finish_generation, generate_button, status, previews, measurements
+        )
         _wait_for_export(root, result, on_done)
 
     ttk.Checkbutton(form, text="Abrir pré-visualização 3D", variable=preview).grid(
