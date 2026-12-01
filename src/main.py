@@ -1,8 +1,11 @@
 import re
 from argparse import ArgumentParser
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from math import isfinite
 from pathlib import Path
+from typing import cast
 
 import pyvista as pv
 
@@ -13,7 +16,12 @@ from src.dxf_exporter import (
     model_origin_on_board,
 )
 from src.parser import parse_equation
-from src.stl_exporter import BODY_BOTTOM_Z, export_stl_pyvista
+from src.stl_exporter import (
+    BODY_BOTTOM_Z,
+    UNIT_SCALE,
+    export_stl_pyvista,
+    scaled_ranges,
+)
 
 
 @dataclass(frozen=True)
@@ -62,6 +70,7 @@ def preview_assembly(
     footer_height_mm: float = 34.0,
     mdf_thickness: float = DEFAULT_MDF_THICKNESS,
 ) -> None:
+    """Place the solid on the board using its physical X and Y ranges in mm."""
     board_mesh, engravings = load_dxf_for_preview(dxf_path, mdf_thickness=mdf_thickness)
 
     aligned_stl = solid_mesh.copy()
@@ -90,9 +99,9 @@ def preview_assembly(
         aligned_stl, color="#4a90e2", smooth_shading=True, label="Modelo 3D (STL)"
     )
 
-    plotter.add_legend()
-    plotter.add_axes()
-    plotter.show_grid()
+    plotter.renderer.add_legend()
+    plotter.renderer.add_axes()
+    cast(Callable[[], object], plotter.show_grid)()
     plotter.show()
 
 
@@ -150,6 +159,8 @@ def generate_project_files(
     *,
     fittings: FittingOptions | None = None,
     mdf_thickness: float = DEFAULT_MDF_THICKNESS,
+    scale: tuple[float, float, float] = UNIT_SCALE,
+    dispatch_preview: Callable[[Callable[[], None]], None] | None = None,
 ) -> Path:
     func_name, var_names, expr, _, _ = parse_equation(equation_str)
 
@@ -162,8 +173,9 @@ def generate_project_files(
     if not isfinite(mdf_thickness) or mdf_thickness <= 0:
         raise ValueError("A espessura do MDF deve ser positiva e finita.")
 
-    width_mm = float(x_range[1] - x_range[0])
-    depth_mm = float(y_range[1] - y_range[0])
+    physical_x, physical_y = scaled_ranges(x_range, y_range, scale)
+    width_mm = physical_x[1] - physical_x[0]
+    depth_mm = physical_y[1] - physical_y[0]
     centers: tuple[tuple[float, float], ...] = ()
     pin_height = 0.0
     if fittings is not None:
@@ -173,7 +185,10 @@ def generate_project_files(
         centers = _fitting_centers(width_mm, depth_mm, fittings, pin_height)
 
     safe_eq_name = sanitize_filename(equation_str)
-    output_dir = Path(f"equations/equation-{safe_eq_name}")
+    scale_suffix = ""
+    if scale != UNIT_SCALE:
+        scale_suffix = "-scale-" + "x".join(str(float(factor)) for factor in scale)
+    output_dir = Path(f"equations/equation-{safe_eq_name}{scale_suffix}")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     stl_path = output_dir / f"{func_name}_{safe_eq_name}.stl"
@@ -188,9 +203,10 @@ def generate_project_files(
         y_range=y_range,
         num_points=num_points,
         base_thickness=base_thickness,
-        pin_centers=tuple((x + x_range[0], y + y_range[0]) for x, y in centers),
+        pin_centers=tuple((x + physical_x[0], y + physical_y[0]) for x, y in centers),
         pin_diameter=fittings.pin_diameter if fittings is not None else 0.0,
         pin_height=pin_height,
+        scale=scale,
     )
 
     margin_mm = 12.0
@@ -229,15 +245,20 @@ def generate_project_files(
     )
 
     if preview:
-        preview_assembly(
+        show_assembly = partial(
+            preview_assembly,
             solid_mesh=solid_mesh,
             dxf_path=str(dxf_path),
-            x_range=x_range,
-            y_range=y_range,
+            x_range=physical_x,
+            y_range=physical_y,
             margin_mm=margin_mm,
             footer_height_mm=footer_height_mm,
             mdf_thickness=mdf_thickness,
         )
+        if dispatch_preview is None:
+            show_assembly()
+        else:
+            dispatch_preview(show_assembly)
 
     return output_dir
 
@@ -251,6 +272,9 @@ def main() -> None:
     parser.add_argument("--clearance", type=float, default=defaults.diametral_clearance)
     parser.add_argument("--pin-height", type=float)
     parser.add_argument("--edge-offset", type=float, default=defaults.edge_offset)
+    parser.add_argument("--scale-x", type=float, default=UNIT_SCALE[0])
+    parser.add_argument("--scale-y", type=float, default=UNIT_SCALE[1])
+    parser.add_argument("--scale-z", type=float, default=UNIT_SCALE[2])
     args = parser.parse_args()
     fittings = None
     if args.fittings:
@@ -267,8 +291,8 @@ def main() -> None:
         or "f(x, y) = 4 * sin(x/4) * cos(y/4)"
     )
 
-    x_lim = _prompt_range("Intervalo X em mm (min, max)", (-20.0, 20.0))
-    y_lim = _prompt_range("Intervalo Y em mm (min, max)", (-20.0, 20.0))
+    x_lim = _prompt_range("Domínio X (min, max)", (-20.0, 20.0))
+    y_lim = _prompt_range("Domínio Y (min, max)", (-20.0, 20.0))
     espessura_base = _prompt_float("Espessura mínima da base STL (mm)", 2.0)
     resolucao = _prompt_int("Resolução da grade (pontos por eixo)", 250)
 
@@ -282,6 +306,7 @@ def main() -> None:
         preview=True,
         fittings=fittings,
         mdf_thickness=args.mdf_thickness,
+        scale=(args.scale_x, args.scale_y, args.scale_z),
     )
 
 

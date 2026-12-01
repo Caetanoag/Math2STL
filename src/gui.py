@@ -1,9 +1,14 @@
 import tkinter as tk
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from functools import partial
 from math import isfinite
+from pathlib import Path
 from tkinter import messagebox, ttk
 
 from src.dxf_exporter import DEFAULT_MDF_THICKNESS
 from src.main import FittingOptions, generate_project_files, parse_range
+from src.stl_exporter import UNIT_SCALE
 
 
 def _add_fields(
@@ -30,6 +35,35 @@ def _read_fittings(
     )
 
 
+def _wait_for_export(
+    root: tk.Tk, result: Future[Path], on_done: Callable[[Future[Path]], None]
+) -> None:
+    if result.done():
+        on_done(result)
+    else:
+        root.after(50, _wait_for_export, root, result, on_done)
+
+
+def _finish_generation(
+    button: ttk.Button,
+    status: tk.StringVar,
+    previews: list[Callable[[], None]],
+    result: Future[Path],
+) -> None:
+    try:
+        output_dir = result.result()
+        status.set(f"Arquivos salvos em {output_dir.resolve()}")
+        for show in previews:
+            show()
+    except Exception as error:
+        status.set("Falha ao concluir a geração.")
+        messagebox.showerror(
+            "Erro na geração", str(error), parent=button.winfo_toplevel()
+        )
+    finally:
+        button.state(["!disabled"])
+
+
 def main() -> None:
     root = tk.Tk()
     root.title("math2stl")
@@ -51,13 +85,18 @@ def main() -> None:
         form,
         (
             ("Equação", equation),
-            ("Intervalo X (mín, máx em mm)", x_limits),
-            ("Intervalo Y (mín, máx em mm)", y_limits),
+            ("Domínio X (mín, máx)", x_limits),
+            ("Domínio Y (mín, máx)", y_limits),
             ("Espessura da base STL (mm)", thickness),
             ("Resolução (pontos por eixo)", resolution),
             ("Espessura do MDF (mm)", mdf_thickness),
         ),
     )
+
+    x_scale, y_scale, z_scale = (tk.StringVar(value=str(value)) for value in UNIT_SCALE)
+    scale_form = ttk.LabelFrame(form, text="Escala (mm por unidade)", padding=8)
+    _add_fields(scale_form, (("X", x_scale), ("Y", y_scale), ("Z", z_scale)))
+    scale_form.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
 
     defaults = FittingOptions()
     use_fittings = tk.BooleanVar(value=False)
@@ -75,7 +114,7 @@ def main() -> None:
             ("Distância do centro à borda", edge_offset),
         ),
     )
-    fitting_form.grid(row=7, column=0, columnspan=2, sticky="ew")
+    fitting_form.grid(row=8, column=0, columnspan=2, sticky="ew")
     fitting_form.grid_remove()
 
     def toggle_fittings() -> None:
@@ -86,7 +125,7 @@ def main() -> None:
 
     ttk.Checkbutton(
         form, text="Adicionar encaixes", variable=use_fittings, command=toggle_fittings
-    ).grid(row=6, column=0, sticky="w", pady=(8, 0))
+    ).grid(row=7, column=0, sticky="w", pady=(8, 0))
 
     def generate() -> None:
         status.set("")
@@ -102,6 +141,7 @@ def main() -> None:
                 raise ValueError("Informe pelo menos 2 pontos por eixo.")
 
             mdf_mm = float(mdf_thickness.get())
+            scale = (float(x_scale.get()), float(y_scale.get()), float(z_scale.get()))
             fittings = _read_fittings(
                 use_fittings.get(),
                 pin_diameter.get(),
@@ -115,35 +155,34 @@ def main() -> None:
 
         generate_button.state(["disabled"])
         status.set("Gerando arquivos…")
-        root.update_idletasks()
-        try:
-            output_dir = generate_project_files(
-                equation_str=equation.get().strip(),
-                x_range=x_range,
-                y_range=y_range,
-                num_points=num_points,
-                base_thickness=base_thickness,
-                preview=preview.get(),
-                mdf_thickness=mdf_mm,
-                fittings=fittings,
-            )
-            status.set(f"Arquivos salvos em {output_dir.resolve()}")
-        except Exception as error:
-            status.set("Falha ao concluir a geração.")
-            messagebox.showerror("Erro na geração", str(error), parent=root)
-        finally:
-            generate_button.state(["!disabled"])
+        previews: list[Callable[[], None]] = []
+        result = executor.submit(
+            generate_project_files,
+            equation_str=equation.get().strip(),
+            x_range=x_range,
+            y_range=y_range,
+            num_points=num_points,
+            base_thickness=base_thickness,
+            preview=preview.get(),
+            mdf_thickness=mdf_mm,
+            fittings=fittings,
+            scale=scale,
+            dispatch_preview=previews.append,
+        )
+        on_done = partial(_finish_generation, generate_button, status, previews)
+        _wait_for_export(root, result, on_done)
 
     ttk.Checkbutton(form, text="Abrir pré-visualização 3D", variable=preview).grid(
-        row=8, column=0, sticky="w", pady=(10, 0)
+        row=9, column=0, sticky="w", pady=(10, 0)
     )
     generate_button = ttk.Button(form, text="Gerar STL e DXF", command=generate)
-    generate_button.grid(row=8, column=1, sticky="e", pady=(10, 0))
+    generate_button.grid(row=9, column=1, sticky="e", pady=(10, 0))
     ttk.Label(form, textvariable=status, wraplength=400).grid(
-        row=9, column=0, columnspan=2, sticky="w", pady=(10, 0)
+        row=10, column=0, columnspan=2, sticky="w", pady=(10, 0)
     )
 
-    root.mainloop()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        root.mainloop()
 
 
 if __name__ == "__main__":

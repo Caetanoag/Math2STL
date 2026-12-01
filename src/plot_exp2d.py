@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from typing import cast
+
 import numpy as np
 import pyvista as pv
 import sympy as sp
@@ -85,8 +88,8 @@ def plot_expression_gpu(
 
     plotter = pv.Plotter()
     plotter.add_mesh(grid, cmap="viridis", show_edges=False)
-    plotter.add_axes()
-    plotter.show_grid()
+    plotter.renderer.add_axes()
+    cast(Callable[[], object], plotter.show_grid)()
     plotter.show()
 
     return grid
