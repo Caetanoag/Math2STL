@@ -116,7 +116,8 @@ def _check_discontinuities(grid: _DomainGrid, expression: sp.Expr) -> None:
             _check_jumps(grid, term, marker)
         elif term.func in _TRIG_DENOMINATORS:
             denominator = _TRIG_DENOMINATORS[term.func](term.args[0])
-            _check_pole(grid, denominator, tolerance=8 * np.finfo(np.float64).eps)
+            tolerance = 8 * float(np.finfo(np.float64).eps)
+            _check_pole(grid, denominator, tolerance=tolerance)
         elif term.is_Pow and term.exp.is_negative:
             for factor in _pole_factors(term.base):
                 _check_pole(grid, factor)
@@ -144,9 +145,9 @@ def sample_heights(
 
     # Check the mesh nodes and cell midpoints without expanding both coordinate arrays.
     probes = 2 * num_points - 1
-    grid = _DomainGrid(
-        symbols, np.linspace(*x_range, probes), np.linspace(*y_range, probes)
-    )
+    domain_x = np.linspace(*x_range, probes, dtype=np.float64)
+    domain_y = np.linspace(*y_range, probes, dtype=np.float64)
+    grid = _DomainGrid(symbols, domain_x, domain_y)
     values = grid.real_heights(expression)
     _check_discontinuities(grid, expression)
 
