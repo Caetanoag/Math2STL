@@ -10,6 +10,7 @@ from ezdxf.addons.importer import Importer
 from ezdxf.document import Drawing
 from ezdxf.entities import Hatch
 from ezdxf.entities.circle import Circle
+from ezdxf.entities.dxfentity import DXFEntity
 from ezdxf.entities.dxfgfx import DXFGraphic
 from ezdxf.entities.insert import Insert
 from ezdxf.entities.text import Text
@@ -17,8 +18,10 @@ from ezdxf.enums import TextEntityAlignment
 from ezdxf.filemanagement import new as ezdxf_new
 from ezdxf.filemanagement import readfile as ezdxf_readfile
 from ezdxf.layouts.layout import Modelspace
+from ezdxf.query import EntityQuery
 from numpy.typing import NDArray
 
+from src.equation_engraving import fit_equation_paths
 from src.mesh_geometry import circular_rim, triangulate_profile, validate_closed_solid
 
 DEFAULT_MDF_THICKNESS = 3.0
@@ -106,37 +109,79 @@ def export_mdf_base_dxf(
 
     center_x = total_w / 2.0
     max_text_width = total_w * 0.85
-
-    eq_font_height = min(4.8, max_text_width / max(len(equation_text) * 0.65, 1.0))
-    _add_vector_text(
-        msp=msp,
-        text=equation_text,
-        center_xy=(center_x, eq_y),
-        height=eq_font_height,
-        layer="GRAVACAO_TEXTO",
-    )
+    footer_entities: list[DXFEntity] = []
 
     if has_ranges and ranges_text is not None:
         range_font_height = min(3.2, max_text_width / max(len(ranges_text) * 0.65, 1.0))
-        _add_vector_text(
-            msp=msp,
-            text=ranges_text,
-            center_xy=(center_x, ranges_y),
-            height=range_font_height,
-            layer="GRAVACAO_TEXTO",
+        footer_entities.extend(
+            _add_vector_text(
+                msp=msp,
+                text=ranges_text,
+                center_xy=(center_x, ranges_y),
+                height=range_font_height,
+                layer="GRAVACAO_TEXTO",
+            )
         )
 
     if has_logo and logo_dxf_path is not None:
-        _insert_dxf_logo(
-            target_doc=doc,
-            logo_path=logo_dxf_path,
-            center_xy=(center_x, logo_y),
-            max_size_mm=(model_w * 0.80, max_logo_h),
-            manual_scale=logo_scale,
-            layer="GRAVACAO_LOGO",
+        footer_entities.append(
+            _insert_dxf_logo(
+                target_doc=doc,
+                logo_path=logo_dxf_path,
+                center_xy=(center_x, logo_y),
+                max_size_mm=(model_w * 0.80, max_logo_h),
+                manual_scale=logo_scale,
+                layer="GRAVACAO_LOGO",
+            )
         )
 
+    _add_equation_engraving(
+        msp,
+        equation_text,
+        (center_x, eq_y),
+        max_text_width,
+        (margin_mm, model_y),
+        footer_entities,
+    )
     doc.saveas(output_path)
+
+
+def _add_equation_engraving(
+    msp: Modelspace,
+    equation_text: str,
+    preferred_center: tuple[float, float],
+    width_mm: float,
+    footer_bounds: tuple[float, float],
+    footer_entities: list[DXFEntity],
+) -> None:
+    lower, upper = footer_bounds
+    clearance = min(0.5, (upper - lower) * 0.05)
+    occupied = bbox.extents(footer_entities)
+    if occupied.has_data:
+        lower = max(lower, occupied.extmax.y)
+    lower += clearance
+    upper -= clearance
+    height_mm = min(4.8, upper - lower)
+    if width_mm <= 0 or height_mm <= 0:
+        raise ValueError("O rodapé não tem espaço para gravar a equação.")
+
+    half_height = height_mm / 2
+    center_x, center_y = preferred_center
+    center_y = min(max(center_y, lower + half_height), upper - half_height)
+    paths = fit_equation_paths(
+        equation_text, (center_x, center_y), (width_mm, height_mm)
+    )
+
+    attributes = {"layer": "GRAVACAO_TEXTO"}
+    for contour in paths:
+        vertices = contour.control_vertices()[:-1]
+        msp.add_lwpolyline(
+            ((vertex.x, vertex.y) for vertex in vertices),
+            close=True,
+            dxfattribs=attributes,
+        )
+    for hatch in ezdxf_path.to_hatches(paths, edge_path=False, dxfattribs=attributes):
+        msp.add_entity(hatch)
 
 
 def _compute_footer_layout(
@@ -176,7 +221,7 @@ def _add_vector_text(
     center_xy: tuple[float, float],
     height: float,
     layer: str,
-) -> None:
+) -> EntityQuery:
     """Generate closed LWPOLYLINE outlines and HATCH fills with islands preserved."""
     temp_text = msp.add_text(
         text,
@@ -192,6 +237,7 @@ def _add_vector_text(
     )
     for ent in created_entities:
         ent.dxf.layer = layer
+    return created_entities
 
 
 def _add_rounded_rect(
@@ -231,7 +277,7 @@ def _insert_dxf_logo(
     max_size_mm: tuple[float, float],
     manual_scale: float | None,
     layer: str,
-) -> None:
+) -> Insert:
     """Importa o DXF da logo, redimensiona para max_size_mm e centraliza."""
     logo_doc = ezdxf_readfile(logo_path)
     block_name = "LOGO_PROJETO"
@@ -262,7 +308,7 @@ def _insert_dxf_logo(
     insert_x = center_xy[0] - (local_center_x * scale)
     insert_y = center_xy[1] - (local_center_y * scale)
 
-    target_doc.modelspace().add_blockref(
+    return target_doc.modelspace().add_blockref(
         name=block_name,
         insert=(insert_x, insert_y),
         dxfattribs={
