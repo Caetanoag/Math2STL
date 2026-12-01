@@ -1,3 +1,4 @@
+from math import isfinite
 from typing import cast
 
 import numpy as np
@@ -7,6 +8,56 @@ import sympy as sp
 from src.mesh_geometry import circular_rim, triangulate_profile, validate_closed_solid
 
 BODY_BOTTOM_Z = "body_bottom_z"
+UNIT_SCALE = (1.0, 1.0, 1.0)
+
+
+def scaled_ranges(
+    x_range: tuple[float, float],
+    y_range: tuple[float, float],
+    scale: tuple[float, float, float],
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Translate mathematical intervals to millimeters using the requested scale."""
+    if not all(isfinite(factor) and factor > 0 for factor in scale):
+        raise ValueError("As escalas devem ser positivas e finitas.")
+
+    x_scale, y_scale, _ = scale
+    physical_x = (x_range[0] * x_scale, x_range[1] * x_scale)
+    physical_y = (y_range[0] * y_scale, y_range[1] * y_scale)
+    limit = float(np.finfo(np.float32).max)
+    if not all(-limit <= low < high <= limit for low, high in (physical_x, physical_y)):
+        raise ValueError("Os intervalos físicos devem ser crescentes e caber no STL.")
+
+    return physical_x, physical_y
+
+
+def _sample_surface(
+    expr: sp.Expr,
+    vars_list: list[str] | list[sp.Symbol],
+    x_range: tuple[float, float],
+    y_range: tuple[float, float],
+    num_points: int,
+    z_scale: float,
+) -> np.ndarray[tuple[int, int], np.dtype[np.float32]]:
+    x_sym, y_sym = [sp.Symbol(str(v)) for v in vars_list]
+    domain_x, domain_y = np.meshgrid(
+        np.linspace(*x_range, num_points), np.linspace(*y_range, num_points)
+    )
+    evaluate = sp.lambdify((x_sym, y_sym), expr, modules=["numpy"])
+    values = np.asarray(evaluate(domain_x, domain_y))
+
+    if z_scale != 1.0:
+        with np.errstate(over="ignore", invalid="ignore"):
+            scaled = values * z_scale
+        too_large = np.abs(scaled) > np.finfo(np.float32).max
+        if np.any(np.isfinite(values) & too_large):
+            raise ValueError("A escala Z gera alturas fora do formato STL.")
+        values = scaled
+
+    heights = np.broadcast_to(values, domain_x.shape).astype(np.float32)
+    return cast(
+        np.ndarray[tuple[int, int], np.dtype[np.float32]],
+        np.nan_to_num(heights, nan=0.0, posinf=0.0, neginf=0.0),
+    )
 
 
 def _build_pinned_base(
@@ -49,27 +100,22 @@ def export_stl_pyvista(
     pin_centers: tuple[tuple[float, float], ...] = (),
     pin_diameter: float = 0.0,
     pin_height: float = 0.0,
+    scale: tuple[float, float, float] = UNIT_SCALE,
 ) -> pv.PolyData:
+    """Sample in the mathematical domain and export with pins positioned in mm."""
     if len(vars_list) != 2:
         raise ValueError(f"Esperadas 2 variáveis, recebeu {len(vars_list)}.")
-    if pin_centers and num_points < 2:
-        raise ValueError("O STL com encaixes requer ao menos dois pontos por eixo.")
+    if num_points < 2:
+        raise ValueError("O STL requer ao menos dois pontos por eixo.")
 
-    x_sym, y_sym = [sp.Symbol(str(v)) for v in vars_list]
+    physical_x, physical_y = scaled_ranges(x_range, y_range, scale)
+    x_vals = np.linspace(*physical_x, num_points, dtype=np.float32)
+    y_vals = np.linspace(*physical_y, num_points, dtype=np.float32)
+    if np.any(x_vals[1:] <= x_vals[:-1]) or np.any(y_vals[1:] <= y_vals[:-1]):
+        raise ValueError("A escala e a resolução excedem a precisão do STL.")
 
-    x_vals = np.linspace(x_range[0], x_range[1], num_points, dtype=np.float32)
-    y_vals = np.linspace(y_range[0], y_range[1], num_points, dtype=np.float32)
     x, y = np.meshgrid(x_vals, y_vals)
-
-    f = sp.lambdify((x_sym, y_sym), expr, modules=["numpy"])
-    z = f(x, y)
-
-    if np.isscalar(z) or z.ndim == 0:
-        z = np.full_like(x, float(z), dtype=np.float32)
-    else:
-        z = np.asarray(z, dtype=np.float32)
-
-    z = np.nan_to_num(z, nan=0.0, posinf=0.0, neginf=0.0)
+    z = _sample_surface(expr, vars_list, x_range, y_range, num_points, scale[2])
     z_min = float(np.min(z)) - base_thickness
 
     top_grid = pv.StructuredGrid(x, y, z)
