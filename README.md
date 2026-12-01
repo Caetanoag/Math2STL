@@ -58,6 +58,18 @@ To override the dimensions from the terminal, use `--pin-diameter`,
 `--clearance`, `--mdf-thickness`, `--edge-offset`, or `--pin-height`. All values
 are in millimeters.
 
+## Mesh validation
+
+Before saving an STL, Math2STL checks for open and non-manifold edges,
+degenerate triangles, disconnected components, and inconsistent or inward
+face orientation. Faces must be connected by shared edges. The exporter
+orients each generated shell and checks its signed volume before saving.
+
+After export, the terminal and desktop interface show the STL's bounding
+dimensions in millimeters and its triangulated volume in cubic millimeters.
+Both measurements include the STL base and any mounting pins. Physical fit
+depends on the printing and cutting process.
+
 ## LICENSE
 
 MIT
