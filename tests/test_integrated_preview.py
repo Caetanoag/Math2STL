@@ -12,12 +12,35 @@ from ezdxf import readfile
 
 from src.base_layout import BaseOptions
 from src.dxf_exporter import FITTING_CUT_LAYER, load_dxf_for_preview
-from src.gui import _export_project, _prepare_preview, _wait_for_job
+from src.gui import (
+    _export_project,
+    _load_analysis_tabs,
+    _prepare_preview,
+    _wait_for_job,
+)
 from src.main import FittingOptions, ProjectSettings
 from src.viewport import COMPONENTS, AssemblyViewport
 
 
 class IntegratedPreviewTests(TestCase):
+    def test_opening_analysis_tabs_loads_each_initial_scene_only_once(self) -> None:
+        notebook = Mock()
+        section = Mock(preview_requested=False)
+        analysis = Mock(preview_requested=False)
+        open_section, open_analysis = Mock(), Mock()
+        _load_analysis_tabs(
+            notebook, ((section, open_section), (analysis, open_analysis))
+        )
+        event, callback = notebook.bind.call_args.args
+        assert event == "<<NotebookTabChanged>>"
+
+        for selected in (".configuration", str(section), str(analysis), str(section)):
+            notebook.select.return_value = selected
+            callback(None)
+
+        open_section.assert_called_once_with()
+        open_analysis.assert_called_once_with()
+
     def test_replacing_the_assembly_preserves_viewport_lighting(self) -> None:
         viewport = Mock()
         plotter = viewport._plotter

@@ -35,6 +35,8 @@ class AssemblyViewport(ttk.Frame):
         self._image: tk.PhotoImage | None = None
         self._drag_at: tuple[int, int] | None = None
         self._render_id: str | None = None
+        self.preview_requested = False
+        self._message = tk.StringVar()
 
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
@@ -72,6 +74,16 @@ class AssemblyViewport(ttk.Frame):
         ttk.Label(self, text="Arraste para girar. Role para ajustar o zoom.").grid(
             row=2, column=0, sticky="w", pady=(4, 0)
         )
+
+        self._message_label = ttk.Label(
+            self, textvariable=self._message, wraplength=475
+        )
+        self._message_label.grid(row=3, column=0, sticky="w")
+        self._message_label.grid_remove()
+
+    def set_message(self, message: str) -> None:
+        self._message.set(message)
+        self._message_label.grid()
 
     def show(self, scene: AssemblyGeometry) -> None:
         self.show_meshes((scene.model, scene.board, scene.engravings))

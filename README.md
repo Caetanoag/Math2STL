@@ -212,8 +212,10 @@ Pass `--contours-on-base` to engrave the MDF base in the selected DXF.
 
 ## Cross sections
 
-Use **Projeto → Seção transversal…** to enter a plane
-`Ax + By + Cz = D` in mathematical coordinates. For example, enter
+Open the **Seção transversal** tab to preview a cut at the midpoint of
+the X domain. Choose **Configurar seção…** in the tab or
+**Projeto → Seção transversal…** to enter a plane `Ax + By + Cz = D` in
+mathematical coordinates. For example, enter
 `1, 0, 0, 2` for the vertical slice at `x = 2` or `0, 0, 1, 3`
 for the horizontal slice at `z = 3`. Choose **Visualizar** to inspect the
 surface, translucent plane and profile in the **Seção transversal** tab.
@@ -295,7 +297,8 @@ files are written under `equations/implicit-<id>/`.
 
 ## Surface analysis
 
-Choose **Projeto → Analisar superfície…** to see the symbolic partial
+Open the **Análise** tab to visualize the surface and its critical points.
+Choose **Analisar superfície…** in the tab or in **Projeto** to see the symbolic partial
 derivatives and gradient of the original explicit equation. Enter an optional
 `X, Y` point in mathematical units to display its tangent plane. The **Análise**
 tab shows the mathematical surface and the points found by the analysis.

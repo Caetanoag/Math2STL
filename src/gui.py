@@ -489,18 +489,50 @@ def _open_contours(
     contour_dialog(root, export)
 
 
+def _show_tab_meshes(
+    root: tk.Tk,
+    notebook: ttk.Notebook,
+    viewport: AssemblyViewport,
+    meshes: tuple[pv.PolyData | None, ...],
+    *,
+    select: bool,
+) -> None:
+    if select:
+        cast(Callable[[ttk.Frame], object], notebook.select)(viewport)
+    root.update_idletasks()
+    viewport.show_meshes(meshes)
+
+
+def _analysis_error(
+    root: tk.Tk,
+    viewport: AssemblyViewport,
+    title: str,
+    automatic: bool,
+    error: Exception,
+) -> None:
+    viewport.set_message(str(error))
+    if not automatic:
+        messagebox.showerror(title, str(error), parent=root)
+
+
 def _open_section(
     root: tk.Tk,
     notebook: ttk.Notebook,
     viewport: AssemblyViewport,
     read_settings: Callable[[], ProjectSettings | None],
     executor: ThreadPoolExecutor,
+    *,
+    automatic: bool = False,
 ) -> None:
     settings = read_settings()
     if settings is None:
+        viewport.set_message("Revise os campos na aba Configuração.")
         return
 
     def run(plane: SectionPlane, path: Path | None) -> None:
+        viewport.preview_requested = True
+        viewport.set_message("Calculando a seção…")
+
         def prepare() -> tuple[tuple[pv.PolyData | None, ...], bool]:
             section = cross_section(settings, plane)
             if path is not None:
@@ -512,31 +544,30 @@ def _open_section(
 
         def show(result: tuple[tuple[pv.PolyData | None, ...], bool]) -> None:
             meshes, has_section = result
-            cast(Callable[[ttk.Frame], object], notebook.select)(viewport)
-            root.update_idletasks()
-            viewport.show_meshes(meshes)
+            _show_tab_meshes(root, notebook, viewport, meshes, select=not automatic)
+            viewport.set_message(
+                f"{plane.a:g}x + {plane.b:g}y + {plane.c:g}z = {plane.offset:g}"
+                if has_section
+                else "O plano não intercepta a superfície amostrada."
+            )
             if path is not None:
                 messagebox.showinfo(
                     "Seção transversal", f"Arquivo salvo em {path}", parent=root
-                )
-            if not has_section:
-                messagebox.showinfo(
-                    "Seção transversal",
-                    "O plano não intercepta a superfície amostrada.",
-                    parent=root,
                 )
 
         _wait_for_job(
             root,
             executor.submit(prepare),
             show,
-            lambda error: messagebox.showerror(
-                "Erro na seção", str(error), parent=root
-            ),
+            partial(_analysis_error, root, viewport, "Erro na seção", automatic),
             lambda: None,
         )
 
-    section_dialog(root, run)
+    if automatic:
+        low, high = settings.x_range
+        run(SectionPlane(1, 0, 0, low / 2 + high / 2), None)
+    else:
+        section_dialog(root, run)
 
 
 def _run_surface_job(
@@ -645,41 +676,83 @@ def _open_analysis(
     viewport: AssemblyViewport,
     read_settings: Callable[[], ProjectSettings | None],
     executor: ThreadPoolExecutor,
+    *,
+    automatic: bool = False,
 ) -> None:
     settings = read_settings()
     if settings is None:
+        viewport.set_message("Revise os campos na aba Configuração.")
         return
-    value = simpledialog.askstring(
-        "Análise da superfície",
-        "Ponto do plano tangente (X, Y; vazio para omitir):",
-        parent=root,
+    point = None
+    if not automatic:
+        value = simpledialog.askstring(
+            "Análise da superfície",
+            "Ponto do plano tangente (X, Y; vazio para omitir):",
+            parent=root,
+        )
+        if value is None:
+            return
+        try:
+            point = _read_position(value, "o ponto de tangência")
+        except ValueError as error:
+            messagebox.showerror("Erro na análise", str(error), parent=root)
+            return
+
+    _run_analysis(
+        root, notebook, viewport, executor, settings, point, automatic=automatic
     )
-    if value is None:
-        return
-    try:
-        point = _read_position(value, "o ponto de tangência")
-    except ValueError as error:
-        messagebox.showerror("Erro na análise", str(error), parent=root)
-        return
 
-    def prepare() -> tuple[tuple[pv.PolyData | None, ...], str]:
+
+def _run_analysis(
+    root: tk.Tk,
+    notebook: ttk.Notebook,
+    viewport: AssemblyViewport,
+    executor: ThreadPoolExecutor,
+    settings: ProjectSettings,
+    point: tuple[float, float] | None,
+    *,
+    automatic: bool,
+) -> None:
+    viewport.preview_requested = True
+    viewport.set_message("Analisando a superfície…")
+
+    def prepare() -> tuple[tuple[pv.PolyData | None, ...], str, str]:
         result = analyze_surface(settings, point)
-        return analysis_meshes(settings, result), result.report()
+        status = f"{len(result.points)} ponto(s) crítico(s) ({result.method})."
+        return analysis_meshes(settings, result), status, result.report()
 
-    def show(result: tuple[tuple[pv.PolyData | None, ...], str]) -> None:
-        meshes, report = result
-        cast(Callable[[ttk.Frame], object], notebook.select)(viewport)
-        root.update_idletasks()
-        viewport.show_meshes(meshes)
-        messagebox.showinfo("Análise da superfície", report, parent=root)
+    def show(result: tuple[tuple[pv.PolyData | None, ...], str, str]) -> None:
+        meshes, status, report = result
+        _show_tab_meshes(root, notebook, viewport, meshes, select=not automatic)
+        viewport.set_message(status)
+        if not automatic:
+            messagebox.showinfo("Análise da superfície", report, parent=root)
 
     _wait_for_job(
         root,
         executor.submit(prepare),
         show,
-        lambda error: messagebox.showerror("Erro na análise", str(error), parent=root),
+        partial(_analysis_error, root, viewport, "Erro na análise", automatic),
         lambda: None,
     )
+
+
+def _load_analysis_tabs(
+    notebook: ttk.Notebook,
+    entries: tuple[tuple[AssemblyViewport, Callable[[], None]], ...],
+) -> None:
+    by_name = {str(view): (view, load) for view, load in entries}
+
+    def on_tab_changed(_event: object) -> None:
+        selected = by_name.get(str(cast(Callable[[], object], notebook.select)()))
+        if selected is None:
+            return
+        view, load = selected
+        if not view.preview_requested:
+            view.preview_requested = True
+            load()
+
+    notebook.bind("<<NotebookTabChanged>>", on_tab_changed, add="+")
 
 
 def _project_menu(
@@ -775,21 +848,36 @@ def main() -> None:
 
     root.protocol("WM_DELETE_WINDOW", close)
     with ThreadPoolExecutor(max_workers=1) as executor:
+        open_section = partial(
+            _open_section, root, notebook, section_view, read_settings, executor
+        )
+        open_analysis = partial(
+            _open_analysis, root, notebook, analysis_view, read_settings, executor
+        )
+        ttk.Button(section_view, text="Configurar seção…", command=open_section).grid(
+            row=4, column=0, sticky="w", pady=(4, 0)
+        )
+        ttk.Button(
+            analysis_view, text="Analisar superfície…", command=open_analysis
+        ).grid(row=4, column=0, sticky="w", pady=(4, 0))
+        _load_analysis_tabs(
+            notebook,
+            (
+                (section_view, partial(open_section, automatic=True)),
+                (analysis_view, partial(open_analysis, automatic=True)),
+            ),
+        )
         _project_menu(
             root,
             read_settings,
             open_settings,
             executor,
-            partial(
-                _open_section, root, notebook, section_view, read_settings, executor
-            ),
+            open_section,
             partial(
                 _open_parametric, root, notebook, viewport, read_settings, executor
             ),
             partial(_open_implicit, root, notebook, viewport, read_settings, executor),
-            partial(
-                _open_analysis, root, notebook, analysis_view, read_settings, executor
-            ),
+            open_analysis,
         )
         _project_actions(root, notebook, viewport, read_settings, executor)
         root.mainloop()
