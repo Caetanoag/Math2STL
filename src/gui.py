@@ -8,6 +8,7 @@ from typing import cast
 
 import pyvista as pv
 
+from src.adaptive_mesh import AdaptiveOptions
 from src.base_layout import BaseOptions
 from src.contour_dialog import contour_dialog
 from src.cross_sections import SectionPlane, cross_section
@@ -230,6 +231,10 @@ def _edit_base(
     return options, logo
 
 
+def _read_adaptive(error: str, depth: str) -> AdaptiveOptions | None:
+    return AdaptiveOptions(float(error), int(depth)) if error.strip() else None
+
+
 def _project_form(
     root: tk.Tk,
     notebook: ttk.Notebook,
@@ -296,6 +301,13 @@ def _project_form(
     axes_form, read_axis_intervals, restore_axes = _axes_controls(form)
     axes_form.grid(row=10, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
+    adapt = ttk.Frame(form)
+    adapt.grid(row=11, column=0, columnspan=2, sticky="w", pady=(8, 0))
+    error_mm, depth = tk.StringVar(), tk.StringVar(value="7")
+    ttk.Label(adapt, text="Erro adaptativo (mm, opcional)").pack(side="left")
+    ttk.Entry(adapt, textvariable=error_mm, width=7).pack(side="left", padx=5)
+    ttk.Label(adapt, text="Profundidade").pack(side="left")
+    ttk.Entry(adapt, textvariable=depth, width=4).pack(side="left", padx=5)
     base_options = DEFAULT_BASE
     logo_path: str | None = DEFAULT_LOGO_PATH
 
@@ -333,6 +345,7 @@ def _project_form(
                 ),
                 base_options=base_options,
                 logo_dxf_path=logo_path,
+                adaptive=_read_adaptive(error_mm.get(), depth.get()),
             )
         except ValueError as error:
             messagebox.showerror("Campos inválidos", str(error), parent=root)
@@ -359,6 +372,12 @@ def _project_form(
         edge_offset.set(str(fitting.edge_offset))
         toggle_fittings()
         restore_axes(settings.axis_intervals)
+        error_mm.set(
+            "" if settings.adaptive is None else str(settings.adaptive.error_mm)
+        )
+        depth.set(
+            "7" if settings.adaptive is None else str(settings.adaptive.max_depth)
+        )
         base_options, logo_path = settings.base_options, settings.logo_dxf_path
 
     return form, read_settings, restore
