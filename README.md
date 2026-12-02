@@ -71,6 +71,18 @@ uniformly to fit above the domain labels and logo. Notation unsupported by
 MathText, such as `Piecewise`, produces a warning and uses the original
 equation text as vector outlines. Rendering runs locally without external TeX.
 
+## Coordinate axes
+
+Enable **Gravar eixos** in the desktop form or pass `--axis-ticks 5 2` in
+the terminal to engrave X and Y coordinate references on the top and left
+margins. Intervals are in mathematical units. The marks follow the physical
+model scale, and the labels retain the original domain values. Marks are
+placed at multiples of the interval inside each domain. When a domain
+contains no multiple, its lower endpoint is marked. Use intervals that
+produce at most 200 marks per axis. Labels that would collide or fall outside
+their engraving band are omitted. Axis engraving is off by default and uses
+the `GRAVACAO_EIXOS` layer when enabled.
+
 ## Mesh validation
 
 Before saving an STL, Math2STL checks for open and non-manifold edges,
