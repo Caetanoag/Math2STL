@@ -6,13 +6,14 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import cast
 
+from src.adaptive_mesh import AdaptiveOptions
 from src.axis_engraving import coordinate_ticks
 from src.base_layout import BaseOptions
 from src.parser import parse_equation
 from src.project_settings import DEFAULT_LOGO_PATH, FittingOptions, ProjectSettings
 from src.stl_exporter import scaled_ranges
 
-VERSION = 1
+VERSION = 2
 MAX_FILE_BYTES = 256 * 1024
 MAX_RESOLUTION = 1000
 
@@ -138,16 +139,25 @@ def _validate_settings(settings: ProjectSettings) -> None:
         raise ValueError("As dimensões dos pinos devem ser positivas.")
 
 
+def _read_adaptive(value: object) -> AdaptiveOptions | None:
+    if value is None:
+        return None
+    options = _object(value, {"error_mm", "max_depth"}, "adaptive")
+    depth = options["max_depth"]
+    if type(depth) is not int:
+        raise ValueError("A profundidade adaptativa deve ser um número inteiro.")
+    return AdaptiveOptions(_number(options["error_mm"], "error_mm"), depth)
+
+
 def _decode(data: object, directory: Path) -> ProjectSettings:
     envelope = _object(data, {"version", "settings"}, "projeto")
     version = envelope["version"]
-    if type(version) is not int or version != VERSION:
+    if type(version) is not int or version not in (1, VERSION):
         raise ValueError(f"Versão de projeto não suportada: {version!r}.")
-    values = _object(
-        envelope["settings"],
-        {field.name for field in fields(ProjectSettings)},
-        "settings",
-    )
+    keys = {field.name for field in fields(ProjectSettings)}
+    if version == 1:
+        keys.remove("adaptive")
+    values = _object(envelope["settings"], keys, "settings")
     equation, resolution = values["equation"], values["num_points"]
     if not isinstance(equation, str) or not equation.strip():
         raise ValueError("Informe uma equação no projeto.")
@@ -168,6 +178,7 @@ def _decode(data: object, directory: Path) -> ProjectSettings:
         height_limits=_optional_pair(values["height_limits"], "height_limits"),
         axis_intervals=_optional_pair(values["axis_intervals"], "axis_intervals"),
         base_options=options,
+        adaptive=_read_adaptive(values.get("adaptive")),
         fittings=_read_fittings(values["fittings"]),
         logo_dxf_path=_logo_path(
             values["logo_dxf_path"], directory, enabled=options.draw_logo
