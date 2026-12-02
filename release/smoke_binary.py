@@ -2,6 +2,7 @@ import argparse
 import os
 import shutil
 import subprocess  # noqa: S404
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -22,7 +23,10 @@ def main() -> None:
         )
         output = work / "output"
         output.mkdir()
-        _verify_bundle(work / "Math2STL", output)
+        bundle = work / "Math2STL"
+        if sys.platform.startswith("linux"):
+            bundle = bundle.rename(work / "Math2STL portable 10%")
+        _verify_bundle(bundle, output)
     print("Bundled CLI export, DXF logo, and GUI preview passed.")
 
 
@@ -33,6 +37,8 @@ def _verify_bundle(bundle: Path, output: Path) -> None:
     env = os.environ.copy()
     for variable in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH"):
         env.pop(variable, None)
+    if sys.platform.startswith("linux"):
+        _verify_desktop_launcher(cli, gui, output, env)
     subprocess.run(  # noqa: S603 - run the executable freshly built by CI
         [str(cli), "--no-preview"],
         input="\n" * 5,
@@ -57,6 +63,32 @@ def _verify_bundle(bundle: Path, output: Path) -> None:
         check=True,
         timeout=90,
     )
+
+
+def _verify_desktop_launcher(
+    cli: Path, gui: Path, output: Path, env: dict[str, str]
+) -> None:
+    data = output / "desktop-data"
+    env = {**env, "XDG_DATA_HOME": str(data)}
+    entry = data / "applications" / "io.github.Caetanoag.Math2STL.desktop"
+    subprocess.run(  # noqa: S603 - run the executable freshly built by CI
+        [str(cli), "--install-desktop"], cwd=output, env=env, check=True, timeout=30
+    )
+    expected = f'Exec=/usr/bin/env "{str(gui).replace("%", "%%")}"'
+    if expected not in entry.read_text(encoding="utf-8").splitlines():
+        raise RuntimeError("The desktop shortcut did not point to the bundled GUI.")
+    validator = shutil.which("desktop-file-validate")
+    if validator is None:
+        raise RuntimeError("Install desktop-file-utils to validate the Linux shortcut.")
+    subprocess.run(  # noqa: S603 - use the CI-installed desktop entry validator
+        [validator, str(entry)], check=True, timeout=30
+    )
+    subprocess.run(  # noqa: S603 - run the executable freshly built by CI
+        [str(cli), "--remove-desktop"], cwd=output, env=env, check=True, timeout=30
+    )
+    if entry.exists():
+        raise RuntimeError("The bundled CLI did not remove the shortcut.")
+    print("Bundled Linux desktop shortcut installation and removal passed.")
 
 
 if __name__ == "__main__":

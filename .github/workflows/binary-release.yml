@@ -87,7 +87,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tk xvfb xauth libegl1 libgl1 libgl1-mesa-dri
+          sudo apt-get install -y --no-install-recommends tk xvfb xauth libegl1 libgl1 libgl1-mesa-dri desktop-file-utils
       - name: Build and archive executables
         run: |
           python -m pip install -r requirements.txt -r requirements-binary.txt
