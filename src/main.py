@@ -21,6 +21,7 @@ from src.dxf_exporter import (
     load_dxf_for_preview,
     model_origin_on_board,
 )
+from src.implicit import ImplicitSurface, build_implicit
 from src.parametric import ParametricSurface, build_parametric
 from src.parser import parse_equation
 from src.project_files import load_project_file
@@ -397,6 +398,36 @@ def build_parametric_project(
     )
 
 
+def build_implicit_project(
+    spec: ImplicitSurface,
+    options: SurfaceOutputOptions = SurfaceOutputOptions(),
+) -> ProjectGeometry:
+    if not isfinite(options.mdf_thickness) or options.mdf_thickness <= 0:
+        raise ValueError("A espessura do MDF deve ser positiva e finita.")
+    solid = build_implicit(
+        spec,
+        options.scale,
+        with_base=options.with_base,
+        fittings=options.fittings,
+        mdf_thickness=options.mdf_thickness,
+    )
+    ranges = "   ".join(
+        f"{axis}: [{low:g}, {high:g}]"
+        for axis, (low, high) in zip(
+            "xyz", (spec.x_range, spec.y_range, spec.z_range), strict=True
+        )
+    )
+    return _surface_project(
+        "implicit",
+        spec,
+        solid.mesh,
+        options,
+        solid.footprint,
+        solid.pin_centers,
+        ranges,
+    )
+
+
 def _output_dir(
     filename: str,
     scale: tuple[float, float, float],
@@ -573,6 +604,17 @@ def _add_parametric_arguments(parser: ArgumentParser) -> None:
     group.add_argument("--surface-base", action="store_true", help="gera uma base MDF")
 
 
+def _add_implicit_arguments(parser: ArgumentParser) -> None:
+    group = parser.add_argument_group("Superfícies implícitas")
+    group.add_argument("--implicit", metavar="F", help="campo implícito em x, y, z")
+    default = ImplicitSurface("")
+    for label, limits in zip(
+        "xyz", (default.x_range, default.y_range, default.z_range), strict=True
+    ):
+        group.add_argument(f"--implicit-{label}", nargs=2, type=float, default=limits)
+    group.add_argument("--xyz-samples", nargs=3, type=int, default=default.samples)
+
+
 def _base_options_from_args(args: Namespace) -> BaseOptions:
     return BaseOptions(
         margin_mm=args.margin,
@@ -587,29 +629,46 @@ def _base_options_from_args(args: Namespace) -> BaseOptions:
     )
 
 
-def _run_parametric_cli(args: Namespace, fittings: FittingOptions | None) -> None:
-    project = build_parametric_project(
-        ParametricSurface(
+def _run_surface_cli(args: Namespace, fittings: FittingOptions | None) -> None:
+    options = SurfaceOutputOptions(
+        scale=(args.scale_x, args.scale_y, args.scale_z),
+        with_base=args.surface_base,
+        fittings=fittings,
+        mdf_thickness=args.mdf_thickness,
+        base_options=_base_options_from_args(args),
+        logo=args.logo_dxf,
+    )
+    if args.parametric is not None:
+        parametric = ParametricSurface(
             tuple(args.parametric),
             tuple(args.u_range),
             tuple(args.v_range),
             tuple(args.uv_samples),
             (args.periodic_u, args.periodic_v),
             args.surface_thickness,
-        ),
-        SurfaceOutputOptions(
-            scale=(args.scale_x, args.scale_y, args.scale_z),
-            with_base=args.surface_base,
-            fittings=fittings,
-            mdf_thickness=args.mdf_thickness,
-            base_options=_base_options_from_args(args),
-            logo=args.logo_dxf,
-        ),
-    )
+        )
+        project = build_parametric_project(parametric, options)
+    else:
+        implicit = ImplicitSurface(
+            args.implicit,
+            tuple(args.implicit_x),
+            tuple(args.implicit_y),
+            tuple(args.implicit_z),
+            tuple(args.xyz_samples),
+        )
+        project = build_implicit_project(implicit, options)
     print(f"Arquivos salvos em '{project.save().resolve()}'")
     print(project.measurements)
     if not args.no_preview:
         _show_assembly(project.assembly())
+
+
+def _validate_cli_modes(args: Namespace, parser: ArgumentParser) -> None:
+    modes = sum(value is not None for value in (args.parametric, args.implicit))
+    if modes > 1 or (modes and any((args.project, args.section, args.contours))):
+        parser.error("--parametric e --implicit devem ser executados separadamente.")
+    if args.section is not None and args.contours is not None:
+        parser.error("--section e --contours devem ser executados separadamente.")
 
 
 def main() -> None:
@@ -674,11 +733,9 @@ def main() -> None:
         help="plano Ax + By + Cz = D",
     )
     _add_parametric_arguments(parser)
+    _add_implicit_arguments(parser)
     args = parser.parse_args()
-    if args.parametric is not None and any((args.project, args.section, args.contours)):
-        parser.error("--parametric deve ser executado separadamente.")
-    if args.section is not None and args.contours is not None:
-        parser.error("--section e --contours devem ser executados separadamente.")
+    _validate_cli_modes(args, parser)
     if args.project is not None:
         _run_cli(load_project_file(args.project), args)
         return
@@ -691,8 +748,8 @@ def main() -> None:
             edge_offset=args.edge_offset,
         )
 
-    if args.parametric is not None:
-        _run_parametric_cli(args, fittings)
+    if args.parametric is not None or args.implicit is not None:
+        _run_surface_cli(args, fittings)
         return
 
     print("=== math2stl ===")

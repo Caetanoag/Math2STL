@@ -12,6 +12,8 @@ from src.base_layout import BaseOptions
 from src.contour_dialog import contour_dialog
 from src.cross_sections import SectionPlane, cross_section
 from src.dxf_exporter import DEFAULT_MDF_THICKNESS
+from src.implicit import ImplicitSurface
+from src.implicit_dialog import implicit_dialog
 from src.main import (
     DEFAULT_BASE,
     DEFAULT_LOGO_PATH,
@@ -20,6 +22,7 @@ from src.main import (
     ProjectGeometry,
     ProjectSettings,
     SurfaceOutputOptions,
+    build_implicit_project,
     build_parametric_project,
     build_project,
     export_project_contours,
@@ -553,6 +556,19 @@ def _run_surface_job(
     )
 
 
+def _surface_options(
+    settings: ProjectSettings, *, with_base: bool
+) -> SurfaceOutputOptions:
+    return SurfaceOutputOptions(
+        scale=settings.scale,
+        with_base=with_base,
+        fittings=settings.fittings,
+        mdf_thickness=settings.mdf_thickness,
+        base_options=settings.base_options,
+        logo=settings.logo_dxf_path,
+    )
+
+
 def _open_parametric(
     root: tk.Tk,
     notebook: ttk.Notebook,
@@ -565,14 +581,7 @@ def _open_parametric(
         return
 
     def run(spec: ParametricSurface, with_base: bool, export: bool) -> None:
-        options = SurfaceOutputOptions(
-            scale=settings.scale,
-            with_base=with_base,
-            fittings=settings.fittings,
-            mdf_thickness=settings.mdf_thickness,
-            base_options=settings.base_options,
-            logo=settings.logo_dxf_path,
-        )
+        options = _surface_options(settings, with_base=with_base)
         _run_surface_job(
             root,
             notebook,
@@ -585,6 +594,31 @@ def _open_parametric(
     parametric_dialog(root, run)
 
 
+def _open_implicit(
+    root: tk.Tk,
+    notebook: ttk.Notebook,
+    viewport: AssemblyViewport,
+    read_settings: Callable[[], ProjectSettings | None],
+    executor: ThreadPoolExecutor,
+) -> None:
+    settings = read_settings()
+    if settings is None:
+        return
+
+    def run(spec: ImplicitSurface, with_base: bool, export: bool) -> None:
+        options = _surface_options(settings, with_base=with_base)
+        _run_surface_job(
+            root,
+            notebook,
+            viewport,
+            executor,
+            partial(build_implicit_project, spec, options),
+            export=export,
+        )
+
+    implicit_dialog(root, run)
+
+
 def _project_menu(
     root: tk.Tk,
     read_settings: Callable[[], ProjectSettings | None],
@@ -592,6 +626,7 @@ def _project_menu(
     executor: ThreadPoolExecutor,
     open_section: Callable[[], None],
     open_parametric: Callable[[], None],
+    open_implicit: Callable[[], None],
 ) -> None:
     filetypes = [("Projeto Math2STL", "*.json")]
     menu = tk.Menu(root)
@@ -623,6 +658,7 @@ def _project_menu(
     )
     project.add_command(label="Seção transversal…", command=open_section)
     project.add_command(label="Superfície paramétrica…", command=open_parametric)
+    project.add_command(label="Superfície implícita…", command=open_implicit)
     menu.add_cascade(label="Projeto", menu=project)
     root.configure(menu=menu)
 
@@ -674,6 +710,7 @@ def main() -> None:
             partial(
                 _open_parametric, root, notebook, viewport, read_settings, executor
             ),
+            partial(_open_implicit, root, notebook, viewport, read_settings, executor),
         )
         _project_actions(root, notebook, viewport, read_settings, executor)
         root.mainloop()

@@ -248,6 +248,28 @@ actual footprint and `--fittings` adds four pins and their matching holes.
 Set the physical scales and dimensions in **Configuração** or the CLI
 options. Exports go under `equations/parametric-<id>/`.
 
+## Implicit surfaces
+
+Open **Projeto → Superfície implícita…** and enter a scalar field such as
+`x^2 + y^2 + z^2 - 225` or an equation such as `x^2 + y^2 + z^2 = 225`.
+Set the three sampling intervals and counts independently. The extractor
+samples the field in slices with 3 to 160 points per axis. Any surface
+touching the sampling boundary requires larger intervals.
+
+```sh
+python -m src.main --implicit 'x^2 + y^2 + z^2 = 225' \
+  --implicit-x -20 20 --implicit-y -20 20 --implicit-z -20 20 \
+  --xyz-samples 64 64 64 --no-preview
+```
+
+The result is a triangulated approximation of the level-zero surface,
+validated as a single closed solid before STL export. Axis scales apply
+in millimeters. Optional MDF and mounting require a single convex bottom
+region spanning at least a quarter of the model's width and depth.
+For example, try `Max(abs(x)-15,abs(y)-15,abs(z)-6)` with `--fittings`.
+The guide and holes follow the sampled support area. STL and optional DXF
+files are written under `equations/implicit-<id>/`.
+
 ## Mesh validation
 
 Before saving an STL, Math2STL checks for open and non-manifold edges,
