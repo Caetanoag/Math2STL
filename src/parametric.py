@@ -117,7 +117,7 @@ def _triangulate_grid(
     return cast(pv.PolyData, mesh)
 
 
-def _projected_footprint(mesh: pv.PolyData, boundary: pv.PolyData) -> FloatGrid:
+def projected_footprint(mesh: pv.PolyData, boundary: pv.PolyData) -> FloatGrid:
     loop = boundary.strip(max_length=boundary.n_lines + 1)
     indices = loop.lines
     if loop.n_lines != 1 or indices[1] != indices[-1]:
@@ -154,7 +154,7 @@ def _is_convex(vectors: FloatGrid) -> bool:
     return bool(np.all(turns >= -1e-7) and abs(float(turns.sum()) - 2 * pi) < 1e-7)
 
 
-def _pin_positions(footprint: FloatGrid, fittings: FittingOptions) -> XY:
+def pin_positions(footprint: FloatGrid, fittings: FittingOptions) -> XY:
     if (
         not all(
             isfinite(value)
@@ -202,7 +202,7 @@ def _thicken(
 ) -> ParametricSolid:
     if not isfinite(thickness) or thickness <= 0:
         raise ValueError("A espessura deve ser positiva e finita.")
-    outline = _projected_footprint(top, boundary)
+    outline = projected_footprint(top, boundary)
     bottom_z = float(np.float32(top.bounds.z_min - thickness))
     if not isfinite(bottom_z) or bottom_z >= top.bounds.z_min:
         raise ValueError("A espessura excede a precisão do STL.")
@@ -214,7 +214,7 @@ def _thicken(
         np.asarray(bottom.points)[:, 2] = bottom_z
         underside = [bottom]
     else:
-        centers = _pin_positions(outline, fittings)
+        centers = pin_positions(outline, fittings)
         underside = build_pinned_base(
             boundary, bottom_z, centers, fittings.pin_diameter, pin_height
         )

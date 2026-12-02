@@ -65,13 +65,13 @@ class _DomainGrid:
         return heights
 
 
-def _pole_factors(expression: sp.Expr) -> tuple[sp.Expr, ...]:
+def pole_factors(expression: sp.Expr) -> tuple[sp.Expr, ...]:
     if expression.is_Mul:
         return tuple(
-            factor for term in expression.args for factor in _pole_factors(term)
+            factor for term in expression.args for factor in pole_factors(term)
         )
     if (expression.is_Pow and expression.exp.is_nonzero) or expression.func is sp.Abs:
-        return _pole_factors(expression.args[0])
+        return pole_factors(expression.args[0])
     return (expression,)
 
 
@@ -119,7 +119,7 @@ def _check_discontinuities(grid: _DomainGrid, expression: sp.Expr) -> None:
             tolerance = 8 * float(np.finfo(np.float64).eps)
             _check_pole(grid, denominator, tolerance=tolerance)
         elif term.is_Pow and term.exp.is_negative:
-            for factor in _pole_factors(term.base):
+            for factor in pole_factors(term.base):
                 _check_pole(grid, factor)
         elif term.func in _RESTRICTED_FUNCTIONS or (
             term.is_Pow and not term.exp.is_integer
