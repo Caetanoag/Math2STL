@@ -1,6 +1,9 @@
 # Math2STL
 
-Generate STL figures from equations
+Math2STL turns explicit surfaces of the form `z = f(x, y)` into STL solids for
+3D printing and DXF layouts for laser-cut MDF bases. The desktop app previews
+the assembly before export and can generate contour maps and cross sections
+from the same equation.
 
 ## Desktop interface
 
@@ -38,15 +41,37 @@ edit the inputs and click **Pré-visualizar** again to refresh the assembly.
 Use **Projeto → Salvar projeto…** to save the current configuration and
 **Projeto → Abrir projeto…** to restore it. The version 1 JSON file stores
 the equation, domains, resolution, scaling, height limits, dimensions, base
-and engraving settings, and mounting options. It stores custom logo paths
-relative to the JSON file. Keep the DXF logo at the same relative path when
-moving the project. Saved projects support 2 to 1,000 points per axis.
+and engraving settings, and mounting options. STL and DXF geometry is
+generated from these settings. Custom logo paths are relative to the JSON
+file. Keep the DXF logo at the same relative path when moving the project.
+Project files support 2 to 1,000 points per axis and up to 256 KiB of
+UTF-8 JSON.
 
-To regenerate STL and DXF directly from the saved settings:
+## Terminal and output files
+
+Start an interactive export and press Enter at each prompt to use the
+defaults. The default equation is `f(x, y) = 4 * sin(x/4) * cos(y/4)`, with
+domains from −20 to 20 and 250 sample points per axis.
+
+```sh
+python -m src.main --no-preview
+```
+
+To regenerate a saved model, replace `model.json` with the path to the
+file saved from the desktop app. The project file supplies the model and
+manufacturing settings.
 
 ```sh
 python -m src.main --project model.json --no-preview
 ```
+
+Run `python -m src.main --help` to see the available options. Ordinary
+exports write both files under `equations/equation-<expression>/` in the
+current working directory. The STL name includes the function name, and the
+DXF name starts with `base_mdf_`. Non-default axis scales and height limits
+add suffixes to the directory name. Repeated exports to the same path replace
+the existing files. Contour and section commands write to the DXF path
+you supply.
 
 ## Domain and physical scale
 
@@ -150,7 +175,8 @@ holes clear. Lift the model to see the engraving. The separate plate has a
 5 mm border. Optional elevation labels are omitted where space is insufficient.
 
 The curves approximate the sampled surface and use the project's sampling
-resolution and height limits. X and Y scale independently into millimeters.
+resolution and height limits. Levels are multiples of the interval, with a
+limit of 200 levels. X and Y scale independently into millimeters.
 The DXF uses `GRAVACAO_CURVAS` for paths and `GRAVACAO_COTAS` for labels.
 A surface with no distinct contours produces a drawing with the plate or base
 geometry.
@@ -172,7 +198,8 @@ Use the individual visibility controls to isolate the profile.
 
 Choose **Exportar DXF…** to save vector profiles in the plane's own
 orthogonal coordinates in millimeters. A vertical cut uses physical height
-as its second coordinate. The `SECAO_PERFIL` layer contains polylines and
+as its second coordinate. The section follows the sampled top surface.
+The `SECAO_PERFIL` layer contains polylines and
 `SECAO_PONTOS` contains isolated tangent contacts. Disconnected profiles stay
 separate, coplanar regions are represented by their boundary, and empty
 sections contain no profile entities.
@@ -184,6 +211,19 @@ when a small feature or tangent contact falls between samples.
 ```sh
 python -m src.main --project model.json --section profile.dxf --section-plane 1 0 0 2
 ```
+
+## DXF layers
+
+Select the layers that correspond to each operation in your CAD or laser
+software. Layers depend on the export and the options enabled.
+
+| Layers | Content |
+| --- | --- |
+| `CORTE_EXTERNO`, `CORTE_ENCAIXES` | Outer cut and mounting holes |
+| `GUIA_POSICAO` | Model placement guide |
+| `GRAVACAO_TEXTO`, `GRAVACAO_LOGO`, `GRAVACAO_EIXOS` | Equation and domain labels, logo, and coordinate axes |
+| `GRAVACAO_CURVAS`, `GRAVACAO_COTAS` | Contour paths and elevation labels |
+| `SECAO_PERFIL`, `SECAO_PONTOS` | Section profiles and isolated tangent contacts |
 
 ## Mesh validation
 
@@ -197,6 +237,17 @@ dimensions in millimeters and its triangulated volume in cubic millimeters.
 Both measurements include the STL base and any mounting pins. Physical fit
 depends on the printing and cutting process.
 
+## Development checks
+
+With the tools from `requirements-dev.txt` available in your Python
+environment, run these checks from the repository root.
+
+```sh
+python -m unittest discover -s tests
+ruff check .
+python -m mypy src
+```
+
 ## LICENSE
 
-MIT
+[MIT](LICENSE)
