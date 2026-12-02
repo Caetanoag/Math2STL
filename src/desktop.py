@@ -1,6 +1,6 @@
 import sys
 from argparse import ArgumentParser
-from os import environ
+from os import X_OK, access, environ
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -25,7 +25,7 @@ def _exec_path(executable: Path) -> str:
     path = str(executable)
     if "=" in path:
         raise ValueError(
-            "O caminho do Python não pode conter '=' para uso no lançador."
+            "O caminho do executável não pode conter '=' para uso no lançador."
         )
     quoted = "".join(
         f"\\{char}" if char in '\\"$`' else char for char in path.replace("%", "%%")
@@ -33,10 +33,18 @@ def _exec_path(executable: Path) -> str:
     return _entry_value(f'"{quoted}"')
 
 
-def install_launcher(path: Path, executable: Path, workdir: Path) -> None:
+def install_launcher(
+    path: Path, executable: Path, workdir: Path, *, bundled: bool = False
+) -> None:
     _check_owned(path)
+    exec_line = _exec_path(executable)
+    if "%" in str(executable):
+        # Desktop launchers may look up Exec's first token before expanding %%.
+        exec_line = f"/usr/bin/env {exec_line}"
+    if not bundled:
+        exec_line += " -m src.gui"
     entry = _TEMPLATE.read_text(encoding="utf-8").format(
-        exec_line=f"{_exec_path(executable)} -m src.gui",
+        exec_line=exec_line,
         workdir=_entry_value(str(workdir)),
     )
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -59,6 +67,22 @@ def _check_owned(path: Path) -> None:
         raise ValueError(f"Já existe um lançador de outro aplicativo em {path}.")
 
 
+def configure_launcher(
+    executable: Path, *, remove: bool, bundled: bool = False
+) -> None:
+    path = _launcher_path()
+    if remove:
+        _check_owned(path)
+        path.unlink(missing_ok=True)
+        print(f"Lançador removido de {path}")
+        return
+
+    if bundled and (not executable.is_file() or not access(executable, X_OK)):
+        raise ValueError(f"Executável da interface gráfica indisponível: {executable}")
+    install_launcher(path, executable, Path.home(), bundled=bundled)
+    print(f"Lançador instalado em {path}")
+
+
 def main() -> None:
     parser = ArgumentParser(
         description="Instala ou remove o lançador Linux do Math2STL."
@@ -67,15 +91,8 @@ def main() -> None:
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
         parser.error("A integração com o menu de aplicativos requer Linux.")
-    path = _launcher_path()
     try:
-        if args.remove:
-            _check_owned(path)
-            path.unlink(missing_ok=True)
-            print(f"Lançador removido de {path}")
-        else:
-            # Keep the virtualenv interpreter instead of resolving to the base Python.
-            install_launcher(path, Path(sys.executable).absolute(), Path.home())
-            print(f"Lançador instalado em {path}")
+        # Keep the virtualenv interpreter instead of resolving to the base Python.
+        configure_launcher(Path(sys.executable).absolute(), remove=args.remove)
     except (OSError, ValueError) as error:
         parser.error(str(error))

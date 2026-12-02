@@ -1,4 +1,5 @@
 import re
+import sys
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -15,6 +16,7 @@ from src.axis_engraving import coordinate_ticks
 from src.base_layout import BaseOptions
 from src.contours import contour_drawing
 from src.cross_sections import SectionPlane, cross_section
+from src.desktop import configure_launcher
 from src.dxf_exporter import (
     DEFAULT_MDF_THICKNESS,
     board_geometry,
@@ -714,9 +716,25 @@ def _validate_cli_modes(args: Namespace, parser: ArgumentParser) -> None:
         parser.error("--adaptive-depth requer --adaptive-error.")
 
 
-def main() -> None:
+def main(*, desktop_gui: Path | None = None) -> None:
     defaults = FittingOptions()
     parser = ArgumentParser(description="Gera um STL e sua base MDF em DXF.")
+    if desktop_gui is not None:
+        desktop = parser.add_mutually_exclusive_group()
+        desktop.add_argument(
+            "--install-desktop",
+            action="store_const",
+            dest="desktop_action",
+            const="install",
+            help="adiciona o Math2STL ao menu de aplicativos",
+        )
+        desktop.add_argument(
+            "--remove-desktop",
+            action="store_const",
+            dest="desktop_action",
+            const="remove",
+            help="remove o Math2STL do menu de aplicativos",
+        )
     parser.add_argument(
         "--project", type=Path, help="regenera arquivos de um projeto JSON"
     )
@@ -790,6 +808,16 @@ def main() -> None:
     _add_parametric_arguments(parser)
     _add_implicit_arguments(parser)
     args = parser.parse_args()
+    if desktop_gui is not None and args.desktop_action is not None:
+        if len(sys.argv) != 2:
+            parser.error("Execute a opção de lançador sem outros argumentos.")
+        try:
+            configure_launcher(
+                desktop_gui, remove=args.desktop_action == "remove", bundled=True
+            )
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        return
     _validate_cli_modes(args, parser)
     adaptive = _adaptive_from_args(args)
     if args.project is not None:
@@ -841,9 +869,9 @@ def main() -> None:
     _run_cli(settings, args)
 
 
-def cli() -> None:
+def cli(*, desktop_gui: Path | None = None) -> None:
     try:
-        main()
+        main(desktop_gui=desktop_gui)
     except ValueError as error:
         raise SystemExit(f"Erro: {error}") from None
 
