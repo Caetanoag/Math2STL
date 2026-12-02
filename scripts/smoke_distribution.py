@@ -5,6 +5,7 @@ import sys
 import tkinter as tk
 from collections.abc import Callable
 from contextlib import chdir
+from functools import partial
 from pathlib import Path
 from sysconfig import get_path
 from tempfile import TemporaryDirectory
@@ -60,7 +61,7 @@ def _preview_button(root: tk.Tk) -> ttk.Button:
     raise RuntimeError("The installed desktop preview control was missing.")
 
 
-def _gui_preview() -> None:
+def verify_gui_preview(launch: Callable[[], None]) -> None:
     root = tk.Tk()
     deadline = monotonic() + 45
     errors: list[BaseException] = []
@@ -94,7 +95,7 @@ def _gui_preview() -> None:
         patch("src.gui.messagebox.showerror", side_effect=RuntimeError),
     ):
         root.after(100, start_preview)
-        _entry("math2stl-gui")
+        launch()
     if errors:
         raise errors[0]
 
@@ -102,7 +103,7 @@ def _gui_preview() -> None:
 def main() -> None:
     with TemporaryDirectory() as temporary, chdir(temporary):
         _launcher_and_cli(Path(temporary))
-        _gui_preview()
+        verify_gui_preview(partial(_entry, "math2stl-gui"))
     print("Installed CLI, logo, Linux launcher, and Tkinter preview passed.")
 
 

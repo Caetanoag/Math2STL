@@ -1,0 +1,8 @@
+name: math2stl-binary
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - numpy=2.2.6
+  - vtk-base=9.7.2
