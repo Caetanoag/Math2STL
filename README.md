@@ -58,6 +58,19 @@ To override the dimensions from the terminal, use `--pin-diameter`,
 `--clearance`, `--mdf-thickness`, `--edge-offset`, or `--pin-height`. All values
 are in millimeters.
 
+## Equation engraving
+
+The DXF footer engraves the equation in mathematical notation, including
+fractions, superscripts, radicals, and Greek symbols. For example,
+`f(theta, phi) = sqrt(theta^2 + phi^2)/8 + pi` uses a stacked fraction, a
+radical, superscripts, and Greek letters.
+
+Math2STL renders the equation with Matplotlib's MathText and exports closed
+polylines and fills on `GRAVACAO_TEXTO`. It scales the whole expression
+uniformly to fit above the domain labels and logo. Notation unsupported by
+MathText, such as `Piecewise`, produces a warning and uses the original
+equation text as vector outlines. Rendering runs locally without external TeX.
+
 ## Mesh validation
 
 Before saving an STL, Math2STL checks for open and non-manifold edges,
