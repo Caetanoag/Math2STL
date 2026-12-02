@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "math2stl"
-version = "0.1.0"
+version = "1.0.0"
 description = "Generate STL mathematical solids and DXF assembly layouts"
 readme = "README.md"
 requires-python = ">=3.12"
