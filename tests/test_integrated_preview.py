@@ -13,10 +13,28 @@ from ezdxf import readfile
 from src.base_layout import BaseOptions
 from src.dxf_exporter import FITTING_CUT_LAYER, load_dxf_for_preview
 from src.gui import _export_project, _prepare_preview, _wait_for_job
-from src.main import FittingOptions, ProjectSettings
+from src.main import AssemblyGeometry, FittingOptions, ProjectSettings
+from src.viewport import COMPONENTS, AssemblyViewport
 
 
 class IntegratedPreviewTests(TestCase):
+    def test_replacing_the_assembly_preserves_viewport_lighting(self) -> None:
+        viewport = Mock()
+        plotter = viewport._plotter
+        plotter.bounds = (0, 1, 0, 1, 0, 1)
+        viewport._actors = {}
+        viewport._toggles = {label: Mock() for label, _ in COMPONENTS}
+        viewport._visible = {label: Mock() for label, _ in COMPONENTS}
+        surface = pv.Sphere()
+        scene = AssemblyGeometry(surface, None, pv.PolyData())
+
+        AssemblyViewport.show(viewport, scene)
+        AssemblyViewport.show(viewport, scene)
+
+        assert plotter.renderer.clear_actors.call_count == 2
+        plotter.clear.assert_not_called()
+        assert len(viewport._actors) == 1
+
     def test_preview_is_in_memory_and_export_reuses_the_same_project(self) -> None:
         settings = ProjectSettings(
             equation="f(x,y) = x + 2*y",
