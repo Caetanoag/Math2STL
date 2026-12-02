@@ -83,6 +83,32 @@ produce at most 200 marks per axis. Labels that would collide or fall outside
 their engraving band are omitted. Axis engraving is off by default and uses
 the `GRAVACAO_EIXOS` layer when enabled.
 
+## Custom MDF bases
+
+Open **Configurar base MDF…** to change the margin, footer height and corner
+radius. The defaults are 12 mm, 34 mm and 4 mm. For example, on a model with
+the default 40 mm by 40 mm footprint, the terminal options below select a
+custom logo, place the two engraving centers and hide the domain labels:
+
+```sh
+python -m src.main --margin 8 --footer-height 24 --corner-radius 3 \
+  --equation-position 26 27 --logo-position 26 13 --logo-dxf my-logo.dxf --no-ranges
+```
+
+Positions are measured in millimeters from the lower-left corner of the
+DXF. Leave them empty to use automatic footer placement. Disable the
+equation, domain labels, logo and placement guide independently (terminal
+options `--no-equation`, `--no-ranges`, `--no-logo` and `--no-guide`).
+The footer can be zero when no automatic footer engraving is enabled.
+
+Logos must contain planar vector geometry. Lines, polylines, arcs, circles,
+ellipses, splines, hatch outlines and single-line text can be used, including
+inside blocks. Logo contours are fitted to the engraving area and exported
+as polylines, including when the source uses a different DXF layer. Layout
+validation checks the full engraving bounds against the rounded cut outline,
+mounting holes and other engravings. This can reject artwork with overlapping
+bounds even when individual paths are separate.
+
 ## Mesh validation
 
 Before saving an STL, Math2STL checks for open and non-manifold edges,
