@@ -5,6 +5,7 @@ import numpy as np
 import pyvista as pv
 import sympy as sp
 
+from src.adaptive_mesh import AdaptiveOptions, adaptive_top
 from src.mesh_geometry import circular_rim, triangulate_profile, validate_closed_solid
 from src.surface_domain import sample_heights
 
@@ -85,30 +86,47 @@ def export_stl_pyvista(
     pin_height: float = 0.0,
     scale: tuple[float, float, float] = UNIT_SCALE,
     height_limits: tuple[float, float] | None = None,
+    adaptive: AdaptiveOptions | None = None,
 ) -> pv.PolyData:
     """Build the solid in mm, saving it only when a path is supplied."""
     _validate_sampling(len(vars_list), num_points, base_thickness)
 
     physical_x, physical_y = scaled_ranges(x_range, y_range, scale)
-    x_vals = np.linspace(*physical_x, num_points, dtype=np.float32)
-    y_vals = np.linspace(*physical_y, num_points, dtype=np.float32)
+    count = adaptive.samples if adaptive is not None else num_points
+    x_vals = np.linspace(*physical_x, count, dtype=np.float32)
+    y_vals = np.linspace(*physical_y, count, dtype=np.float32)
     if np.any(x_vals[1:] <= x_vals[:-1]) or np.any(y_vals[1:] <= y_vals[:-1]):
         raise ValueError("A escala e a resolução excedem a precisão do STL.")
 
     x_sym, y_sym = (sp.Symbol(str(variable)) for variable in vars_list)
     z = sample_heights(
-        expr, (x_sym, y_sym), x_range, y_range, num_points, scale[2], height_limits
+        expr, (x_sym, y_sym), x_range, y_range, count, scale[2], height_limits
     )
     top_min = float(z.min())
     bottom_z = top_min - base_thickness
     if bottom_z < -float(np.finfo(np.float32).max) or np.float32(bottom_z) >= top_min:
         raise ValueError("A espessura da base STL excede a precisão do modelo.")
 
-    x, y = np.meshgrid(x_vals, y_vals)
+    if adaptive is None:
+        x, y = np.meshgrid(x_vals, y_vals)
+        top_grid = pv.StructuredGrid(x, y, z)
+        top = top_grid.extract_surface(algorithm="dataset_surface").triangulate()
+    else:
+        top = adaptive_top(x_vals, y_vals, z, adaptive)
 
-    top_grid = pv.StructuredGrid(x, y, z)
-    top = top_grid.extract_surface(algorithm="dataset_surface").triangulate()
+    solid = _close_surface(top, bottom_z, pin_centers, pin_diameter, pin_height)
+    if output_path is not None:
+        solid.save(output_path)
+    return solid
 
+
+def _close_surface(
+    top: pv.PolyData,
+    bottom_z: float,
+    pin_centers: tuple[tuple[float, float], ...],
+    pin_diameter: float,
+    pin_height: float,
+) -> pv.PolyData:
     boundary = top.extract_feature_edges(
         boundary_edges=True,
         feature_edges=False,
@@ -124,8 +142,8 @@ def export_stl_pyvista(
             boundary, body_bottom_z, pin_centers, pin_diameter, pin_height
         )
     else:
-        bot_grid = pv.StructuredGrid(x, y, np.full_like(z, bottom_z))
-        bottom = bot_grid.extract_surface(algorithm="dataset_surface").triangulate()
+        bottom = top.copy()
+        np.asarray(bottom.points)[:, 2] = bottom_z
         underside = [bottom]
 
     solid = cast(pv.PolyData, pv.merge([top, *underside, walls.triangulate()]).clean())
@@ -134,6 +152,4 @@ def export_stl_pyvista(
     if pin_centers:
         solid.field_data[BODY_BOTTOM_Z] = [body_bottom_z]
 
-    if output_path is not None:
-        solid.save(output_path)
     return solid
