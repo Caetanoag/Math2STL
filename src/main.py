@@ -44,6 +44,7 @@ from src.stl_exporter import (
     export_stl_pyvista,
     scaled_ranges,
 )
+from src.surface_analysis import analyze_surface
 
 
 def _fitting_centers(
@@ -562,6 +563,10 @@ def export_project_contours(
 
 
 def _run_cli(settings: ProjectSettings, args: Namespace) -> None:
+    if args.analyze:
+        tangent = tuple(args.tangent_at) if args.tangent_at is not None else None
+        print(analyze_surface(settings, tangent).report())
+        return
     if args.section is not None:
         section = cross_section(settings, SectionPlane(*args.section_plane))
         section.drawing().saveas(args.section)
@@ -665,10 +670,16 @@ def _run_surface_cli(args: Namespace, fittings: FittingOptions | None) -> None:
 
 def _validate_cli_modes(args: Namespace, parser: ArgumentParser) -> None:
     modes = sum(value is not None for value in (args.parametric, args.implicit))
-    if modes > 1 or (modes and any((args.project, args.section, args.contours))):
+    if modes > 1 or (
+        modes and any((args.project, args.section, args.contours, args.analyze))
+    ):
         parser.error("--parametric e --implicit devem ser executados separadamente.")
-    if args.section is not None and args.contours is not None:
-        parser.error("--section e --contours devem ser executados separadamente.")
+    if sum((args.section is not None, args.contours is not None, args.analyze)) > 1:
+        parser.error(
+            "--section, --contours e --analyze devem ser executados separadamente."
+        )
+    if args.tangent_at is not None and not args.analyze:
+        parser.error("--tangent-at requer --analyze.")
 
 
 def main() -> None:
@@ -732,6 +743,11 @@ def main() -> None:
         metavar=("A", "B", "C", "D"),
         help="plano Ax + By + Cz = D",
     )
+    analysis = parser.add_argument_group("Análise da superfície explícita")
+    analysis.add_argument(
+        "--analyze", action="store_true", help="calcula derivadas e pontos críticos"
+    )
+    analysis.add_argument("--tangent-at", type=float, nargs=2, metavar=("X", "Y"))
     _add_parametric_arguments(parser)
     _add_implicit_arguments(parser)
     args = parser.parse_args()
