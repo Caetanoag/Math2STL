@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import cast
 
 import pyvista as pv
+from ezdxf.document import Drawing
 
 from src.axis_engraving import coordinate_ticks
+from src.base_layout import BaseOptions
 from src.dxf_exporter import (
     DEFAULT_MDF_THICKNESS,
     export_mdf_base_dxf,
@@ -24,6 +26,9 @@ from src.stl_exporter import (
     export_stl_pyvista,
     scaled_ranges,
 )
+
+DEFAULT_BASE = BaseOptions()
+DEFAULT_LOGO_PATH = str(Path(__file__).resolve().parents[1] / "assets" / "logo.dxf")
 
 
 @dataclass(frozen=True)
@@ -150,13 +155,57 @@ def _prompt_int(label: str, default: int) -> int:
     return int(raw) if raw else default
 
 
+def _project_board(
+    equation: str,
+    domains: tuple[tuple[float, float], tuple[float, float]],
+    variables: tuple[str, str],
+    model_size: tuple[float, float],
+    options: BaseOptions,
+    logo_path: str | None,
+    centers: tuple[tuple[float, float], ...],
+    hole_diameter: float,
+    axis_intervals: tuple[float, float] | None,
+) -> Drawing:
+    x_range, y_range = domains
+    axis_ticks = (
+        (
+            coordinate_ticks(x_range, axis_intervals[0]),
+            coordinate_ticks(y_range, axis_intervals[1]),
+        )
+        if axis_intervals is not None
+        else None
+    )
+    var_x, var_y = variables
+    ranges_label = (
+        f"{var_x}: [{x_range[0]:g}, {x_range[1]:g}]   "
+        f"{var_y}: [{y_range[0]:g}, {y_range[1]:g}]"
+    )
+    return export_mdf_base_dxf(
+        equation_text=equation,
+        output_path=None,
+        model_size_mm=model_size,
+        margin_mm=options.margin_mm,
+        footer_height_mm=options.footer_height_mm,
+        corner_radius_mm=options.corner_radius_mm,
+        ranges_text=ranges_label if options.draw_ranges else None,
+        logo_dxf_path=logo_path if options.draw_logo else None,
+        draw_model_guide=options.draw_model_guide,
+        hole_centers=centers,
+        hole_diameter=hole_diameter,
+        axis_ticks=axis_ticks,
+        equation_center_mm=options.equation_center_mm,
+        logo_center_mm=options.logo_center_mm,
+        draw_equation=options.draw_equation,
+    )
+
+
 def generate_project_files(
     equation_str: str,
     x_range: tuple[float, float] = (-25.0, 25.0),
     y_range: tuple[float, float] = (-25.0, 25.0),
     num_points: int = 200,
     base_thickness: float = 2.0,
-    logo_dxf_path: str | None = "assets/logo.dxf",
+    logo_dxf_path: str | None = DEFAULT_LOGO_PATH,
     preview: bool = True,
     *,
     fittings: FittingOptions | None = None,
@@ -166,6 +215,7 @@ def generate_project_files(
     height_limits: tuple[float, float] | None = None,
     report_measurements: Callable[[str], None] = print,
     axis_intervals: tuple[float, float] | None = None,
+    base_options: BaseOptions = DEFAULT_BASE,
 ) -> Path:
     func_name, var_names, expr, _, _ = parse_equation(equation_str)
 
@@ -179,14 +229,6 @@ def generate_project_files(
         raise ValueError("A espessura do MDF deve ser positiva e finita.")
 
     physical_x, physical_y = scaled_ranges(x_range, y_range, scale)
-    axis_ticks = (
-        (
-            coordinate_ticks(x_range, axis_intervals[0]),
-            coordinate_ticks(y_range, axis_intervals[1]),
-        )
-        if axis_intervals is not None
-        else None
-    )
     width_mm = physical_x[1] - physical_x[0]
     depth_mm = physical_y[1] - physical_y[0]
     centers: tuple[tuple[float, float], ...] = ()
@@ -197,6 +239,17 @@ def generate_project_files(
         )
         centers = _fitting_centers(width_mm, depth_mm, fittings, pin_height)
 
+    board = _project_board(
+        equation_str,
+        (x_range, y_range),
+        (var_names[0], var_names[1]),
+        (width_mm, depth_mm),
+        base_options,
+        logo_dxf_path,
+        centers,
+        fittings.hole_diameter if fittings is not None else 0.0,
+        axis_intervals,
+    )
     safe_eq_name = sanitize_filename(equation_str)
     scale_suffix = ""
     if scale != UNIT_SCALE:
@@ -228,34 +281,8 @@ def generate_project_files(
         height_limits=height_limits,
     )
 
-    margin_mm = 12.0
-    footer_height_mm = 34.0
-
-    var_x, var_y = str(var_names[0]), str(var_names[1])
-    ranges_label = (
-        f"{var_x}: [{x_range[0]:g}, {x_range[1]:g}]   "
-        f"{var_y}: [{y_range[0]:g}, {y_range[1]:g}]"
-    )
-
-    valid_logo = (
-        logo_dxf_path if (logo_dxf_path and Path(logo_dxf_path).exists()) else None
-    )
-
     print(f"[2/3] Gerando base de corte laser (MDF) em: {dxf_path}")
-    export_mdf_base_dxf(
-        equation_text=equation_str,
-        output_path=str(dxf_path),
-        model_size_mm=(width_mm, depth_mm),
-        margin_mm=margin_mm,
-        footer_height_mm=footer_height_mm,
-        corner_radius_mm=4.0,
-        ranges_text=ranges_label,
-        logo_dxf_path=valid_logo,
-        logo_scale=None,
-        hole_centers=centers,
-        hole_diameter=fittings.hole_diameter if fittings is not None else 0.0,
-        axis_ticks=axis_ticks,
-    )
+    board.saveas(dxf_path)
 
     print(f"[3/3] Concluído! Arquivos salvos em '{output_dir.resolve()}'")
     bounds = solid_mesh.bounds
@@ -275,8 +302,8 @@ def generate_project_files(
             dxf_path=str(dxf_path),
             x_range=physical_x,
             y_range=physical_y,
-            margin_mm=margin_mm,
-            footer_height_mm=footer_height_mm,
+            margin_mm=base_options.margin_mm,
+            footer_height_mm=base_options.footer_height_mm,
             mdf_thickness=mdf_thickness,
         )
         if dispatch_preview is None:
@@ -285,6 +312,51 @@ def generate_project_files(
             dispatch_preview(show_assembly)
 
     return output_dir
+
+
+def _add_base_arguments(parser: ArgumentParser) -> None:
+    base = parser.add_argument_group("Base MDF")
+    base.add_argument(
+        "--margin",
+        type=float,
+        default=DEFAULT_BASE.margin_mm,
+        help="margem ao redor do modelo em mm",
+    )
+    base.add_argument(
+        "--footer-height",
+        type=float,
+        default=DEFAULT_BASE.footer_height_mm,
+        help="altura adicional do rodapé em mm",
+    )
+    base.add_argument(
+        "--corner-radius",
+        type=float,
+        default=DEFAULT_BASE.corner_radius_mm,
+        help="raio de canto em mm",
+    )
+    base.add_argument(
+        "--equation-position",
+        type=float,
+        nargs=2,
+        metavar=("X", "Y"),
+        help="centro da equação medido a partir da origem do DXF em mm",
+    )
+    base.add_argument(
+        "--logo-position",
+        type=float,
+        nargs=2,
+        metavar=("X", "Y"),
+        help="centro da logo medido a partir da origem do DXF em mm",
+    )
+    base.add_argument(
+        "--logo-dxf",
+        default=DEFAULT_LOGO_PATH,
+        help="arquivo DXF para gravar como logo",
+    )
+    base.add_argument("--no-equation", action="store_true", help="omite a equação")
+    base.add_argument("--no-ranges", action="store_true", help="omite os domínios")
+    base.add_argument("--no-logo", action="store_true", help="omite a logo")
+    base.add_argument("--no-guide", action="store_true", help="omite a guia do modelo")
 
 
 def main() -> None:
@@ -313,6 +385,7 @@ def main() -> None:
         metavar=("MIN", "MAX"),
         help="recorta alturas finitas antes da escala Z",
     )
+    _add_base_arguments(parser)
     args = parser.parse_args()
     fittings = None
     if args.fittings:
@@ -340,13 +413,24 @@ def main() -> None:
         y_range=y_lim,
         num_points=resolucao,
         base_thickness=espessura_base,
-        logo_dxf_path="assets/logo.dxf",
+        logo_dxf_path=args.logo_dxf,
         preview=True,
         fittings=fittings,
         mdf_thickness=args.mdf_thickness,
         scale=(args.scale_x, args.scale_y, args.scale_z),
         height_limits=tuple(args.height_limits) if args.height_limits else None,
         axis_intervals=tuple(args.axis_ticks) if args.axis_ticks else None,
+        base_options=BaseOptions(
+            margin_mm=args.margin,
+            footer_height_mm=args.footer_height,
+            corner_radius_mm=args.corner_radius,
+            equation_center_mm=tuple(args.equation_position or ()) or None,
+            logo_center_mm=tuple(args.logo_position or ()) or None,
+            draw_equation=not args.no_equation,
+            draw_ranges=not args.no_ranges,
+            draw_logo=not args.no_logo,
+            draw_model_guide=not args.no_guide,
+        ),
     )
 
 
