@@ -59,6 +59,7 @@ def export_mdf_base_dxf(
     equation_center_mm: tuple[float, float] | None = None,
     logo_center_mm: tuple[float, float] | None = None,
     draw_equation: bool = True,
+    guide_outline: tuple[tuple[float, float], ...] = (),
 ) -> Drawing:
     """Build the DXF, saving it if a path is supplied. Holes use model-local mm."""
     if not all(isfinite(size) and size > 0 for size in model_size_mm):
@@ -92,6 +93,7 @@ def export_mdf_base_dxf(
         openings,
         hole_diameter,
         draw_guide=draw_model_guide,
+        guide_outline=guide_outline,
     )
     groups = _add_footer_engraving(
         msp,
@@ -145,6 +147,7 @@ def _add_board_cuts(
     hole_diameter: float,
     *,
     draw_guide: bool,
+    guide_outline: tuple[tuple[float, float], ...],
 ) -> None:
     doc = msp.doc
     doc.layers.add("CORTE_EXTERNO", color=1)
@@ -153,7 +156,14 @@ def _add_board_cuts(
     )
     if draw_guide:
         doc.layers.add("GUIA_POSICAO", color=8)
-        _add_rounded_rect(msp, *origin, *model_size, 0, "GUIA_POSICAO")
+        if guide_outline:
+            msp.add_lwpolyline(
+                [(origin[0] + x, origin[1] + y) for x, y in guide_outline],
+                close=True,
+                dxfattribs={"layer": "GUIA_POSICAO"},
+            )
+        else:
+            _add_rounded_rect(msp, *origin, *model_size, 0, "GUIA_POSICAO")
     if openings:
         doc.layers.add(FITTING_CUT_LAYER, color=1)
         for center in openings:
