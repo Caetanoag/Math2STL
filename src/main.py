@@ -2,6 +2,7 @@ import re
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from dataclasses import dataclass
+from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 from typing import cast
@@ -20,6 +21,7 @@ from src.dxf_exporter import (
     load_dxf_for_preview,
     model_origin_on_board,
 )
+from src.parametric import ParametricSurface, build_parametric
 from src.parser import parse_equation
 from src.project_files import load_project_file
 from src.project_settings import (
@@ -76,7 +78,7 @@ class AssemblyGeometry:
 @dataclass(frozen=True)
 class ProjectGeometry:
     model: pv.PolyData
-    drawing: Drawing
+    drawing: Drawing | None
     mdf_thickness: float
     xy_offset: tuple[float, float]
     output_dir: Path
@@ -98,10 +100,13 @@ class ProjectGeometry:
     def save(self) -> Path:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.model.save(self.output_dir / self.stl_name)
-        self.drawing.saveas(self.output_dir / self.dxf_name)
+        if self.drawing is not None:
+            self.drawing.saveas(self.output_dir / self.dxf_name)
         return self.output_dir
 
     def assembly(self) -> AssemblyGeometry:
+        if self.drawing is None:
+            return AssemblyGeometry(self.model, None, pv.PolyData())
         board, engravings = board_geometry(self.drawing, self.mdf_thickness)
         return _assemble(self.model, board, engravings, self.xy_offset)
 
@@ -312,6 +317,86 @@ def build_project(settings: ProjectSettings) -> ProjectGeometry:
     )
 
 
+@dataclass(frozen=True)
+class SurfaceOutputOptions:
+    scale: tuple[float, float, float] = UNIT_SCALE
+    with_base: bool = False
+    fittings: FittingOptions | None = None
+    mdf_thickness: float = DEFAULT_MDF_THICKNESS
+    base_options: BaseOptions = DEFAULT_BASE
+    logo: str | None = DEFAULT_LOGO_PATH
+
+
+def _surface_project(
+    name: str,
+    identity: object,
+    solid: pv.PolyData,
+    options: SurfaceOutputOptions,
+    footprint: tuple[tuple[float, float], ...] = (),
+    pin_centers: tuple[tuple[float, float], ...] = (),
+    ranges: str | None = None,
+) -> ProjectGeometry:
+    bounds = solid.bounds
+    base = options.base_options
+    origin = model_origin_on_board(base.margin_mm, base.footer_height_mm)
+    drawing = None
+    if options.with_base or options.fittings is not None:
+        drawing = export_mdf_base_dxf(
+            "",
+            output_path=None,
+            draw_equation=False,
+            model_size_mm=(bounds.x_max - bounds.x_min, bounds.y_max - bounds.y_min),
+            margin_mm=base.margin_mm,
+            footer_height_mm=base.footer_height_mm,
+            corner_radius_mm=base.corner_radius_mm,
+            ranges_text=ranges if base.draw_ranges else None,
+            draw_model_guide=base.draw_model_guide,
+            logo_dxf_path=options.logo if base.draw_logo else None,
+            logo_center_mm=base.logo_center_mm,
+            guide_outline=tuple(
+                (x - bounds.x_min, y - bounds.y_min) for x, y in footprint
+            ),
+            hole_centers=tuple(
+                (x - bounds.x_min, y - bounds.y_min) for x, y in pin_centers
+            ),
+            hole_diameter=options.fittings.hole_diameter if options.fittings else 0.0,
+        )
+    digest = sha256(repr((identity, options)).encode()).hexdigest()[:12]
+    return ProjectGeometry(
+        solid,
+        drawing,
+        options.mdf_thickness,
+        (origin[0] - bounds.x_min, origin[1] - bounds.y_min),
+        Path("equations") / f"{name}-{digest}",
+        f"{name}.stl",
+        "base_mdf.dxf",
+    )
+
+
+def build_parametric_project(
+    spec: ParametricSurface,
+    options: SurfaceOutputOptions = SurfaceOutputOptions(),
+) -> ProjectGeometry:
+    if not isfinite(options.mdf_thickness) or options.mdf_thickness <= 0:
+        raise ValueError("A espessura do MDF deve ser positiva e finita.")
+    solid = build_parametric(
+        spec, options.scale, options.fittings, options.mdf_thickness
+    )
+    ranges = (
+        f"u: [{spec.u_range[0]:g}, {spec.u_range[1]:g}] "
+        f"v: [{spec.v_range[0]:g}, {spec.v_range[1]:g}]"
+    )
+    return _surface_project(
+        "parametric",
+        spec,
+        solid.mesh,
+        options,
+        solid.footprint,
+        solid.pin_centers,
+        ranges,
+    )
+
+
 def _output_dir(
     filename: str,
     scale: tuple[float, float, float],
@@ -466,6 +551,67 @@ def _run_cli(settings: ProjectSettings, args: Namespace) -> None:
     print(f"Curvas de nível salvas em '{args.contours.resolve()}'")
 
 
+def _add_parametric_arguments(parser: ArgumentParser) -> None:
+    group = parser.add_argument_group("Superfícies paramétricas")
+    group.add_argument("--parametric", nargs=3, metavar=("X", "Y", "Z"))
+    group.add_argument(
+        "--u-range",
+        nargs=2,
+        type=float,
+        default=ParametricSurface(("", "", "")).u_range,
+    )
+    group.add_argument(
+        "--v-range",
+        nargs=2,
+        type=float,
+        default=ParametricSurface(("", "", "")).v_range,
+    )
+    group.add_argument("--uv-samples", nargs=2, type=int, default=(64, 96))
+    group.add_argument("--periodic-u", action="store_true")
+    group.add_argument("--periodic-v", action="store_true")
+    group.add_argument("--surface-thickness", type=float, help="espessura mínima em mm")
+    group.add_argument("--surface-base", action="store_true", help="gera uma base MDF")
+
+
+def _base_options_from_args(args: Namespace) -> BaseOptions:
+    return BaseOptions(
+        margin_mm=args.margin,
+        footer_height_mm=args.footer_height,
+        corner_radius_mm=args.corner_radius,
+        equation_center_mm=tuple(args.equation_position or ()) or None,
+        logo_center_mm=tuple(args.logo_position or ()) or None,
+        draw_equation=not args.no_equation,
+        draw_ranges=not args.no_ranges,
+        draw_logo=not args.no_logo,
+        draw_model_guide=not args.no_guide,
+    )
+
+
+def _run_parametric_cli(args: Namespace, fittings: FittingOptions | None) -> None:
+    project = build_parametric_project(
+        ParametricSurface(
+            tuple(args.parametric),
+            tuple(args.u_range),
+            tuple(args.v_range),
+            tuple(args.uv_samples),
+            (args.periodic_u, args.periodic_v),
+            args.surface_thickness,
+        ),
+        SurfaceOutputOptions(
+            scale=(args.scale_x, args.scale_y, args.scale_z),
+            with_base=args.surface_base,
+            fittings=fittings,
+            mdf_thickness=args.mdf_thickness,
+            base_options=_base_options_from_args(args),
+            logo=args.logo_dxf,
+        ),
+    )
+    print(f"Arquivos salvos em '{project.save().resolve()}'")
+    print(project.measurements)
+    if not args.no_preview:
+        _show_assembly(project.assembly())
+
+
 def main() -> None:
     defaults = FittingOptions()
     parser = ArgumentParser(description="Gera um STL e sua base MDF em DXF.")
@@ -527,7 +673,10 @@ def main() -> None:
         metavar=("A", "B", "C", "D"),
         help="plano Ax + By + Cz = D",
     )
+    _add_parametric_arguments(parser)
     args = parser.parse_args()
+    if args.parametric is not None and any((args.project, args.section, args.contours)):
+        parser.error("--parametric deve ser executado separadamente.")
     if args.section is not None and args.contours is not None:
         parser.error("--section e --contours devem ser executados separadamente.")
     if args.project is not None:
@@ -541,6 +690,10 @@ def main() -> None:
             pin_height=args.pin_height,
             edge_offset=args.edge_offset,
         )
+
+    if args.parametric is not None:
+        _run_parametric_cli(args, fittings)
+        return
 
     print("=== math2stl ===")
     equacao = (
@@ -565,17 +718,7 @@ def main() -> None:
         scale=(args.scale_x, args.scale_y, args.scale_z),
         height_limits=tuple(args.height_limits) if args.height_limits else None,
         axis_intervals=tuple(args.axis_ticks) if args.axis_ticks else None,
-        base_options=BaseOptions(
-            margin_mm=args.margin,
-            footer_height_mm=args.footer_height,
-            corner_radius_mm=args.corner_radius,
-            equation_center_mm=tuple(args.equation_position or ()) or None,
-            logo_center_mm=tuple(args.logo_position or ()) or None,
-            draw_equation=not args.no_equation,
-            draw_ranges=not args.no_ranges,
-            draw_logo=not args.no_logo,
-            draw_model_guide=not args.no_guide,
-        ),
+        base_options=_base_options_from_args(args),
     )
 
     _run_cli(settings, args)

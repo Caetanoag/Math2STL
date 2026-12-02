@@ -134,6 +134,8 @@ def sample_mathematical_heights(
     y_range: tuple[float, float],
     num_points: int,
     height_limits: tuple[float, float] | None,
+    *,
+    second_points: int | None = None,
 ) -> NDArray[np.float64]:
     if not all(low < high and isfinite(high - low) for low, high in (x_range, y_range)):
         raise ValueError("Use domínios matemáticos com extensão positiva e finita.")
@@ -145,7 +147,8 @@ def sample_mathematical_heights(
     # Check the mesh nodes and cell midpoints without expanding both coordinate arrays.
     probes = 2 * num_points - 1
     domain_x = np.linspace(*x_range, probes, dtype=np.float64)
-    domain_y = np.linspace(*y_range, probes, dtype=np.float64)
+    y_probes = probes if second_points is None else 2 * second_points - 1
+    domain_y = np.linspace(*y_range, y_probes, dtype=np.float64)
     grid = _DomainGrid(symbols, domain_x, domain_y)
     values = grid.real_heights(expression)
     _check_discontinuities(grid, expression)

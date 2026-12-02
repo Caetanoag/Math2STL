@@ -225,6 +225,29 @@ software. Layers depend on the export and the options enabled.
 | `GRAVACAO_CURVAS`, `GRAVACAO_COTAS` | Contour paths and elevation labels |
 | `SECAO_PERFIL`, `SECAO_PONTOS` | Section profiles and isolated tangent contacts |
 
+## Parametric surfaces
+
+Open **Projeto → Superfície paramétrica…** to enter expressions for `X(u,v)`,
+`Y(u,v)`, and `Z(u,v)`. Configure each parameter interval and sample count
+independently. Select a periodic seam when the two limits map to the same
+curve. The input sample counts include both endpoints. The mesher joins the
+seam and merges collapsed poles, as in a sphere.
+
+```sh
+python -m src.main --parametric '20*sin(u)*cos(v)' '20*sin(u)*sin(v)' '20*cos(u)' \
+  --periodic-v --uv-samples 65 97 --no-preview
+```
+
+Closed surfaces export directly as STL. Use **Gerar base MDF** or
+`--surface-base` for an optional board sized to the physical XY bounds.
+Open surfaces support a horizontal underside at the requested minimum
+thickness below their lowest point. Set **Espessura mínima** or
+`--surface-thickness` in millimeters. The XY projection must be a single
+convex footprint without folds. In this mode the placement guide follows the
+actual footprint and `--fittings` adds four pins and their matching holes.
+Set the physical scales and dimensions in **Configuração** or the CLI
+options. Exports go under `equations/parametric-<id>/`.
+
 ## Mesh validation
 
 Before saving an STL, Math2STL checks for open and non-manifold edges,
