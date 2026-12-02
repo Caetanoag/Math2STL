@@ -1,0 +1,143 @@
+name: Binary release
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/binary-release.yml'
+      - 'release/**'
+      - 'scripts/smoke_distribution.py'
+      - 'src/**'
+      - 'LICENSE'
+      - 'README.md'
+      - 'pyproject.toml'
+      - 'requirements*.txt'
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check the release version
+        id: version
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+
+          with open('pyproject.toml', 'rb') as config:
+              version = tomllib.load(config)['project']['version']
+          if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+              raise SystemExit(f'Expected a major.minor.patch version, got {version!r}.')
+          if os.environ['GITHUB_REF_TYPE'] == 'tag' and os.environ['GITHUB_REF_NAME'] != f'v{version}':
+              raise SystemExit(f'The tag must match the project version: v{version}.')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print(f'version={version}', file=output)
+          PY
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-22.04
+            extension: tar.gz
+          - target: linux-aarch64
+            runner: ubuntu-22.04-arm
+            extension: tar.gz
+          - target: windows-x86_64
+            runner: windows-2022
+            extension: zip
+    defaults:
+      run:
+        shell: bash -el -o pipefail {0}
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCHIVE: dist/archives/Math2STL-${{ needs.version.outputs.version }}-${{ matrix.target }}.${{ matrix.extension }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: matrix.target != 'linux-aarch64'
+        with:
+          python-version: '3.12'
+      - uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462 # v2
+        if: matrix.target == 'linux-aarch64'
+        with:
+          environment-file: release/arm64-env.yml
+          init-shell: bash
+      - name: Install Linux desktop runtime
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tk xvfb xauth libegl1 libgl1 libgl1-mesa-dri
+      - name: Build and archive executables
+        run: |
+          python -m pip install -r requirements.txt -r requirements-binary.txt
+          python -m pip check
+          python -m PyInstaller --noconfirm --clean release/Math2STL.spec
+          python release/package.py "$TARGET" "$VERSION"
+      - name: Set up Windows software rendering
+        if: runner.os == 'Windows'
+        uses: pyvista/setup-headless-display-action@5bc8de3bc71fcda7a96439571287a554901541a0 # v4
+        with:
+          mesa3d-release: '25.0.7'
+      - name: Verify the extracted archive on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python release/smoke_binary.py "$ARCHIVE"
+      - name: Verify the extracted archive on Windows
+        if: runner.os == 'Windows'
+        run: python release/smoke_binary.py "$ARCHIVE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: binary-${{ matrix.target }}
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: binary-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: release-assets
+      - name: Publish the GitHub release
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          archives=(
+            "Math2STL-$VERSION-linux-x86_64.tar.gz"
+            "Math2STL-$VERSION-linux-aarch64.tar.gz"
+            "Math2STL-$VERSION-windows-x86_64.zip"
+          )
+          sha256sum "${archives[@]}" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${archives[@]}" SHA256SUMS
