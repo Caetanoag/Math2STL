@@ -18,9 +18,10 @@ from src.dxf_exporter import (
     load_dxf_for_preview,
 )
 from src.equation_engraving import _equation_mathtext, fit_equation_paths
+from src.project_settings import DEFAULT_LOGO_PATH
 
 EQUATION = "f(theta, phi) = sqrt(theta^2 + phi^2)/8 + pi"
-LOGO = Path(__file__).resolve().parents[1] / "assets" / "logo.dxf"
+LOGO = Path(DEFAULT_LOGO_PATH)
 
 
 class EquationEngravingTests(TestCase):

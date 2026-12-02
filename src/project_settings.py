@@ -7,7 +7,7 @@ from src.dxf_exporter import DEFAULT_MDF_THICKNESS
 from src.stl_exporter import UNIT_SCALE
 
 DEFAULT_BASE = BaseOptions()
-DEFAULT_LOGO_PATH = str(Path(__file__).resolve().parents[1] / "assets" / "logo.dxf")
+DEFAULT_LOGO_PATH = str(Path(__file__).resolve().parent / "assets" / "logo.dxf")
 
 
 @dataclass(frozen=True)
