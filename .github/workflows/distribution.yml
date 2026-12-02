@@ -1,0 +1,56 @@
+name: Distribution
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-package:
+    name: Linux package (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install desktop runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tk xvfb xauth libgl1 libgl1-mesa-dri desktop-file-utils
+      - name: Build source distribution and wheel
+        run: |
+          python -m pip install build
+          python -m build
+      - name: Test an isolated wheel installation
+        run: |
+          python -m venv "$RUNNER_TEMP/math2stl-venv"
+          app_python="$RUNNER_TEMP/math2stl-venv/bin/python"
+          "$app_python" -m pip install dist/*.whl
+          "$app_python" -m pip check
+          "$app_python" -m unittest discover -s tests
+          launcher_data="$RUNNER_TEMP/math2stl-desktop"
+          XDG_DATA_HOME="$launcher_data" "$RUNNER_TEMP/math2stl-venv/bin/math2stl-desktop"
+          desktop-file-validate "$launcher_data/applications/io.github.Caetanoag.Math2STL.desktop"
+          cd "$RUNNER_TEMP"
+          xvfb-run -a "$app_python" "$GITHUB_WORKSPACE/scripts/smoke_distribution.py"
+      - name: Upload distribution files
+        if: matrix.python == '3.12'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: math2stl-dist
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
