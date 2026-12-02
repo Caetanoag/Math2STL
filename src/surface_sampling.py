@@ -5,12 +5,12 @@ from numpy.typing import NDArray
 from src.parser import parse_equation
 from src.project_files import MAX_RESOLUTION
 from src.project_settings import ProjectSettings
-from src.surface_domain import sample_heights
+from src.surface_domain import sample_mathematical_heights
 
 
 def sample_project_surface(
     settings: ProjectSettings,
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float32]]:
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     """Sample the top surface in mathematical units, with the project's clipping."""
     _, variables, expression, _, _ = parse_equation(settings.equation)
     if len(variables) != 2:
@@ -18,13 +18,12 @@ def sample_project_surface(
     if not 2 <= settings.num_points <= MAX_RESOLUTION:
         raise ValueError(f"A resolução deve estar entre 2 e {MAX_RESOLUTION}.")
     x, y = (sp.Symbol(variable) for variable in variables)
-    z = sample_heights(
+    z = sample_mathematical_heights(
         expression,
         (x, y),
         settings.x_range,
         settings.y_range,
         settings.num_points,
-        1.0,
         settings.height_limits,
     )
     return (

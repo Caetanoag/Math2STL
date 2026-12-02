@@ -12,6 +12,7 @@ from ezdxf.document import Drawing
 from src.axis_engraving import coordinate_ticks
 from src.base_layout import BaseOptions
 from src.contours import contour_drawing
+from src.cross_sections import SectionPlane, cross_section
 from src.dxf_exporter import (
     DEFAULT_MDF_THICKNESS,
     board_geometry,
@@ -445,6 +446,13 @@ def export_project_contours(
 
 
 def _run_cli(settings: ProjectSettings, args: Namespace) -> None:
+    if args.section is not None:
+        section = cross_section(settings, SectionPlane(*args.section_plane))
+        section.drawing().saveas(args.section)
+        if not (section.paths or len(section.contacts)):
+            print("O plano não intercepta a superfície amostrada.")
+        print(f"Seção transversal salva em '{args.section.resolve()}'")
+        return
     if args.contours is None:
         _generate(settings, not args.no_preview)
         return
@@ -507,7 +515,21 @@ def main() -> None:
     contours.add_argument(
         "--contour-labels", action="store_true", help="grava rótulos de elevação"
     )
+    sections = parser.add_argument_group("Seções transversais")
+    sections.add_argument(
+        "--section", type=Path, metavar="DXF", help="exporta uma seção"
+    )
+    sections.add_argument(
+        "--section-plane",
+        nargs=4,
+        type=float,
+        default=(1, 0, 0, 0),
+        metavar=("A", "B", "C", "D"),
+        help="plano Ax + By + Cz = D",
+    )
     args = parser.parse_args()
+    if args.section is not None and args.contours is not None:
+        parser.error("--section e --contours devem ser executados separadamente.")
     if args.project is not None:
         _run_cli(load_project_file(args.project), args)
         return

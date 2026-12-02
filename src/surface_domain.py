@@ -127,15 +127,14 @@ def _check_discontinuities(grid: _DomainGrid, expression: sp.Expr) -> None:
             grid.real_heights(term)
 
 
-def sample_heights(
+def sample_mathematical_heights(
     expression: sp.Expr,
     symbols: tuple[sp.Symbol, sp.Symbol],
     x_range: tuple[float, float],
     y_range: tuple[float, float],
     num_points: int,
-    z_scale: float,
     height_limits: tuple[float, float] | None,
-) -> NDArray[np.float32]:
+) -> NDArray[np.float64]:
     if not all(low < high and isfinite(high - low) for low, high in (x_range, y_range)):
         raise ValueError("Use domínios matemáticos com extensão positiva e finita.")
     if height_limits is not None:
@@ -154,8 +153,25 @@ def sample_heights(
     heights = values[::2, ::2]
     if height_limits is not None:
         heights = np.clip(heights, *height_limits)
+    return heights
+
+
+def sample_heights(
+    expression: sp.Expr,
+    symbols: tuple[sp.Symbol, sp.Symbol],
+    x_range: tuple[float, float],
+    y_range: tuple[float, float],
+    num_points: int,
+    z_scale: float,
+    height_limits: tuple[float, float] | None,
+) -> NDArray[np.float32]:
     with np.errstate(over="ignore"):
-        heights = heights * z_scale
+        heights = (
+            sample_mathematical_heights(
+                expression, symbols, x_range, y_range, num_points, height_limits
+            )
+            * z_scale
+        )
     if np.any(np.abs(heights) > np.finfo(np.float32).max):
         raise ValueError("A escala Z gera alturas fora do formato STL.")
     return heights.astype(np.float32)
