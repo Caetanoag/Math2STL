@@ -66,6 +66,31 @@ def _finish_generation(
         button.state(["!disabled"])
 
 
+def _axes_controls(
+    form: ttk.Frame,
+) -> tuple[ttk.Frame, Callable[[], tuple[float, float] | None]]:
+    axes_form = ttk.Frame(form)
+    engrave_axes = tk.BooleanVar()
+    x_interval = tk.StringVar(value="5")
+    y_interval = tk.StringVar(value="5")
+    ttk.Checkbutton(axes_form, text="Gravar eixos", variable=engrave_axes).pack(
+        side="left"
+    )
+    for axis, interval in (("X", x_interval), ("Y", y_interval)):
+        ttk.Label(axes_form, text=f"Passo {axis}").pack(side="left", padx=(8, 4))
+        ttk.Entry(axes_form, textvariable=interval, width=7).pack(side="left")
+
+    def read_axis_intervals() -> tuple[float, float] | None:
+        if engrave_axes.get():
+            try:
+                return float(x_interval.get()), float(y_interval.get())
+            except ValueError as error:
+                raise ValueError("Informe intervalos numéricos para X e Y.") from error
+        return None
+
+    return axes_form, read_axis_intervals
+
+
 def main() -> None:
     root = tk.Tk()
     root.title("math2stl")
@@ -131,6 +156,9 @@ def main() -> None:
         form, text="Adicionar encaixes", variable=use_fittings, command=toggle_fittings
     ).grid(row=8, column=0, sticky="w", pady=(8, 0))
 
+    axes_form, read_axis_intervals = _axes_controls(form)
+    axes_form.grid(row=10, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
     def generate() -> None:
         status.set("")
         try:
@@ -148,6 +176,7 @@ def main() -> None:
             scale = (float(x_scale.get()), float(y_scale.get()), float(z_scale.get()))
             z_limits = height_limits_field.get().strip()
             height_limits = parse_range(z_limits, "Z") if z_limits else None
+            axis_intervals = read_axis_intervals()
             fittings = _read_fittings(
                 use_fittings.get(),
                 pin_diameter.get(),
@@ -177,6 +206,7 @@ def main() -> None:
             height_limits=height_limits,
             dispatch_preview=previews.append,
             report_measurements=measurements.append,
+            axis_intervals=axis_intervals,
         )
         on_done = partial(
             _finish_generation, generate_button, status, previews, measurements
@@ -184,12 +214,12 @@ def main() -> None:
         _wait_for_export(root, result, on_done)
 
     ttk.Checkbutton(form, text="Abrir pré-visualização 3D", variable=preview).grid(
-        row=10, column=0, sticky="w", pady=(10, 0)
+        row=11, column=0, sticky="w", pady=(10, 0)
     )
     generate_button = ttk.Button(form, text="Gerar STL e DXF", command=generate)
-    generate_button.grid(row=10, column=1, sticky="e", pady=(10, 0))
+    generate_button.grid(row=11, column=1, sticky="e", pady=(10, 0))
     ttk.Label(form, textvariable=status, wraplength=400).grid(
-        row=11, column=0, columnspan=2, sticky="w", pady=(10, 0)
+        row=12, column=0, columnspan=2, sticky="w", pady=(10, 0)
     )
 
     with ThreadPoolExecutor(max_workers=1) as executor:
