@@ -5,7 +5,31 @@ Math2STL turns explicit, parametric, and implicit surfaces into STL solids for
 the assembly before export. Explicit surfaces also support contour maps,
 cross sections, and symbolic analysis.
 
-## Install on Linux
+## Download a binary
+
+Open [GitHub Releases](https://github.com/Caetanoag/Math2STL/releases) and
+download the archive for your system. The archives bundle Python and the app's
+dependencies.
+
+| System | Archive suffix | GUI | CLI |
+| --- | --- | --- | --- |
+| Linux x86-64 | `linux-x86_64.tar.gz` | `./math2stl-gui` | `./math2stl` |
+| Linux ARM64 | `linux-aarch64.tar.gz` | `./math2stl-gui` | `./math2stl` |
+| Windows x64 | `windows-x86_64.zip` | `math2stl-gui.exe` | `math2stl.exe` |
+
+Extract the entire archive and keep `_internal` beside the executables. On
+Linux, the GUI requires a desktop session and OpenGL drivers. Each release
+includes `SHA256SUMS` for checking the downloads.
+
+### Publish a version
+
+Set `[project].version` in `pyproject.toml` and push a matching tag on the
+release commit, such as `v0.1.0`. The **Binary release** workflow builds on
+each target platform and tests the packaged CLI export and desktop preview
+before publishing all three archives. Run the workflow manually from the
+Actions tab to build downloadable test artifacts without publishing a release.
+
+## Install with Python on Linux
 
 Use Python 3.12 or newer with Tkinter and a graphics stack for PyVista/VTK.
 The package is tested on Ubuntu Linux with Python 3.12 and 3.14. On Ubuntu,
