@@ -573,7 +573,13 @@ def load_dxf_for_preview(
     mdf_thickness: float = DEFAULT_MDF_THICKNESS,
 ) -> tuple[pv.PolyData | None, pv.PolyData]:
     """Read the DXF and return the extruded board and engraving lines."""
-    doc = ezdxf_readfile(dxf_path)
+    return board_geometry(ezdxf_readfile(dxf_path), mdf_thickness)
+
+
+def board_geometry(
+    doc: Drawing, mdf_thickness: float
+) -> tuple[pv.PolyData | None, pv.PolyData]:
+    """Build the preview from the same drawing used for DXF export."""
     outline: NDArray[np.float64] | None = None
     openings: list[pv.PolyData] = []
     engraving_lines: list[pv.PolyData] = []
