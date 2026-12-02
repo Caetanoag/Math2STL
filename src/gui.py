@@ -3,7 +3,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import cast
 
 import pyvista as pv
@@ -33,6 +33,7 @@ from src.parametric_dialog import parametric_dialog
 from src.project_files import load_project_file, save_project_file
 from src.section_dialog import section_dialog
 from src.stl_exporter import UNIT_SCALE
+from src.surface_analysis import analysis_meshes, analyze_surface
 from src.viewport import AssemblyViewport
 
 
@@ -619,6 +620,49 @@ def _open_implicit(
     implicit_dialog(root, run)
 
 
+def _open_analysis(
+    root: tk.Tk,
+    notebook: ttk.Notebook,
+    viewport: AssemblyViewport,
+    read_settings: Callable[[], ProjectSettings | None],
+    executor: ThreadPoolExecutor,
+) -> None:
+    settings = read_settings()
+    if settings is None:
+        return
+    value = simpledialog.askstring(
+        "Análise da superfície",
+        "Ponto do plano tangente (X, Y; vazio para omitir):",
+        parent=root,
+    )
+    if value is None:
+        return
+    try:
+        point = _read_position(value, "o ponto de tangência")
+    except ValueError as error:
+        messagebox.showerror("Erro na análise", str(error), parent=root)
+        return
+
+    def prepare() -> tuple[tuple[pv.PolyData | None, ...], str]:
+        result = analyze_surface(settings, point)
+        return analysis_meshes(settings, result), result.report()
+
+    def show(result: tuple[tuple[pv.PolyData | None, ...], str]) -> None:
+        meshes, report = result
+        cast(Callable[[ttk.Frame], object], notebook.select)(viewport)
+        root.update_idletasks()
+        viewport.show_meshes(meshes)
+        messagebox.showinfo("Análise da superfície", report, parent=root)
+
+    _wait_for_job(
+        root,
+        executor.submit(prepare),
+        show,
+        lambda error: messagebox.showerror("Erro na análise", str(error), parent=root),
+        lambda: None,
+    )
+
+
 def _project_menu(
     root: tk.Tk,
     read_settings: Callable[[], ProjectSettings | None],
@@ -627,6 +671,7 @@ def _project_menu(
     open_section: Callable[[], None],
     open_parametric: Callable[[], None],
     open_implicit: Callable[[], None],
+    open_analysis: Callable[[], None],
 ) -> None:
     filetypes = [("Projeto Math2STL", "*.json")]
     menu = tk.Menu(root)
@@ -659,6 +704,7 @@ def _project_menu(
     project.add_command(label="Seção transversal…", command=open_section)
     project.add_command(label="Superfície paramétrica…", command=open_parametric)
     project.add_command(label="Superfície implícita…", command=open_implicit)
+    project.add_command(label="Analisar superfície…", command=open_analysis)
     menu.add_cascade(label="Projeto", menu=project)
     root.configure(menu=menu)
 
@@ -687,6 +733,16 @@ def main() -> None:
         opacities=(1.0, 0.35, 1.0),
     )
     notebook.add(section_view, text="Seção transversal")
+    analysis_view = AssemblyViewport(
+        notebook,
+        components=(
+            ("Superfície", "#4a90e2"),
+            ("Plano tangente", "#f6c453"),
+            ("Pontos", "#b71532"),
+        ),
+        opacities=(1.0, 0.35, 1.0),
+    )
+    notebook.add(analysis_view, text="Análise")
 
     def open_settings(settings: ProjectSettings) -> None:
         restore_settings(settings)
@@ -695,6 +751,7 @@ def main() -> None:
     def close() -> None:
         viewport.close()
         section_view.close()
+        analysis_view.close()
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", close)
@@ -711,6 +768,9 @@ def main() -> None:
                 _open_parametric, root, notebook, viewport, read_settings, executor
             ),
             partial(_open_implicit, root, notebook, viewport, read_settings, executor),
+            partial(
+                _open_analysis, root, notebook, analysis_view, read_settings, executor
+            ),
         )
         _project_actions(root, notebook, viewport, read_settings, executor)
         root.mainloop()
