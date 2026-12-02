@@ -24,7 +24,7 @@ includes `SHA256SUMS` for checking the downloads.
 ### Publish a version
 
 Set `[project].version` in `pyproject.toml` and push a matching tag on the
-release commit, such as `v0.1.0`. The **Binary release** workflow builds on
+release commit, such as `v1.0.0`. The **Binary release** workflow builds on
 each target platform and tests the packaged CLI export and desktop preview
 before publishing all three archives. Run the workflow manually from the
 Actions tab to build downloadable test artifacts without publishing a release.
@@ -46,7 +46,7 @@ math2stl-gui
 ```
 
 To install a built distribution instead, use
-`python -m pip install ./math2stl-0.1.0-py3-none-any.whl` with the downloaded
+`python -m pip install ./math2stl-1.0.0-py3-none-any.whl` with the downloaded
 wheel. The wheel includes the default DXF logo and desktop launcher template.
 
 Run `math2stl-desktop` from the same environment to add **Math2STL** to your
