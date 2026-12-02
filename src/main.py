@@ -2,7 +2,6 @@ import re
 from argparse import ArgumentParser
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import partial
 from math import isfinite
 from pathlib import Path
 from typing import cast
@@ -14,6 +13,7 @@ from src.axis_engraving import coordinate_ticks
 from src.base_layout import BaseOptions
 from src.dxf_exporter import (
     DEFAULT_MDF_THICKNESS,
+    board_geometry,
     export_mdf_base_dxf,
     load_dxf_for_preview,
     model_origin_on_board,
@@ -68,6 +68,96 @@ def _fitting_centers(
     )
 
 
+@dataclass(frozen=True)
+class ProjectSettings:
+    equation: str
+    x_range: tuple[float, float] = (-25.0, 25.0)
+    y_range: tuple[float, float] = (-25.0, 25.0)
+    num_points: int = 200
+    base_thickness: float = 2.0
+    logo_dxf_path: str | None = DEFAULT_LOGO_PATH
+    fittings: FittingOptions | None = None
+    mdf_thickness: float = DEFAULT_MDF_THICKNESS
+    scale: tuple[float, float, float] = UNIT_SCALE
+    height_limits: tuple[float, float] | None = None
+    axis_intervals: tuple[float, float] | None = None
+    base_options: BaseOptions = DEFAULT_BASE
+
+
+@dataclass(frozen=True)
+class AssemblyGeometry:
+    model: pv.PolyData
+    board: pv.PolyData | None
+    engravings: pv.PolyData
+
+
+@dataclass(frozen=True)
+class ProjectGeometry:
+    model: pv.PolyData
+    drawing: Drawing
+    mdf_thickness: float
+    xy_offset: tuple[float, float]
+    output_dir: Path
+    stl_name: str
+    dxf_name: str
+
+    @property
+    def measurements(self) -> str:
+        bounds = self.model.bounds
+        width = bounds.x_max - bounds.x_min
+        depth = bounds.y_max - bounds.y_min
+        height = bounds.z_max - bounds.z_min
+        volume = float(self.model.field_data[VOLUME_MM3][0])
+        return (
+            f"Dimensões do STL {width:.4g} × {depth:.4g} × {height:.4g} mm\n"
+            f"Volume {volume:.4g} mm³"
+        )
+
+    def save(self) -> Path:
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.model.save(self.output_dir / self.stl_name)
+        self.drawing.saveas(self.output_dir / self.dxf_name)
+        return self.output_dir
+
+    def assembly(self) -> AssemblyGeometry:
+        board, engravings = board_geometry(self.drawing, self.mdf_thickness)
+        return _assemble(self.model, board, engravings, self.xy_offset)
+
+
+def _assemble(
+    solid: pv.PolyData,
+    board: pv.PolyData | None,
+    engravings: pv.PolyData,
+    xy_offset: tuple[float, float],
+) -> AssemblyGeometry:
+    z_bottom = float(solid.bounds.z_min)
+    if BODY_BOTTOM_Z in solid.field_data:
+        z_bottom = float(solid.field_data[BODY_BOTTOM_Z][0])
+    model = solid.translate((*xy_offset, -z_bottom), inplace=False)
+    return AssemblyGeometry(model, board, engravings)
+
+
+def _show_assembly(assembly: AssemblyGeometry) -> None:
+    plotter = pv.Plotter(title="math2stl - Pré-visualização da Montagem")
+
+    if assembly.board is not None:
+        plotter.add_mesh(assembly.board, color="#c19a6b", label="Base MDF")
+
+    if assembly.engravings.n_points > 0:
+        plotter.add_mesh(
+            assembly.engravings, color="#3b2615", line_width=2, label="Gravação Laser"
+        )
+
+    plotter.add_mesh(
+        assembly.model, color="#4a90e2", smooth_shading=True, label="Modelo 3D (STL)"
+    )
+
+    plotter.renderer.add_legend()
+    plotter.renderer.add_axes()
+    cast(Callable[[], object], plotter.show_grid)()
+    plotter.show()
+
+
 def preview_assembly(
     solid_mesh: pv.PolyData,
     dxf_path: str,
@@ -77,39 +167,14 @@ def preview_assembly(
     footer_height_mm: float = 34.0,
     mdf_thickness: float = DEFAULT_MDF_THICKNESS,
 ) -> None:
-    """Place the solid on the board using its physical X and Y ranges in mm."""
-    board_mesh, engravings = load_dxf_for_preview(dxf_path, mdf_thickness=mdf_thickness)
-
-    aligned_stl = solid_mesh.copy()
-    z_bottom = float(aligned_stl.bounds.z_min)
-    if BODY_BOTTOM_Z in aligned_stl.field_data:
-        z_bottom = float(aligned_stl.field_data[BODY_BOTTOM_Z][0])
-
+    """Open the standalone viewer for a model and an exported board."""
+    board, engravings = load_dxf_for_preview(dxf_path, mdf_thickness)
     model_x, model_y = model_origin_on_board(margin_mm, footer_height_mm)
-    dx = model_x - x_range[0]
-    dy = model_y - y_range[0]
-    dz = -z_bottom
-
-    aligned_stl.translate((dx, dy, dz), inplace=True)
-
-    plotter = pv.Plotter(title="math2stl - Pré-visualização da Montagem")
-
-    if board_mesh is not None:
-        plotter.add_mesh(board_mesh, color="#c19a6b", label="Base MDF")
-
-    if engravings.n_points > 0:
-        plotter.add_mesh(
-            engravings, color="#3b2615", line_width=2, label="Gravação Laser"
+    _show_assembly(
+        _assemble(
+            solid_mesh, board, engravings, (model_x - x_range[0], model_y - y_range[0])
         )
-
-    plotter.add_mesh(
-        aligned_stl, color="#4a90e2", smooth_shading=True, label="Modelo 3D (STL)"
     )
-
-    plotter.renderer.add_legend()
-    plotter.renderer.add_axes()
-    cast(Callable[[], object], plotter.show_grid)()
-    plotter.show()
 
 
 def sanitize_filename(text: str) -> str:
@@ -199,6 +264,88 @@ def _project_board(
     )
 
 
+def build_project(settings: ProjectSettings) -> ProjectGeometry:
+    """Validate and generate both parts of the project without writing files."""
+    equation = settings.equation
+    func_name, variables, expression, _, _ = parse_equation(equation)
+    if len(variables) != 2:
+        raise ValueError(
+            "O fluxo STL + Base MDF requer 2 variáveis (ex: f(x, y)). "
+            f"Recebido: {variables}"
+        )
+
+    mdf_thickness = settings.mdf_thickness
+    if not isfinite(mdf_thickness) or mdf_thickness <= 0:
+        raise ValueError("A espessura do MDF deve ser positiva e finita.")
+
+    x_range, y_range = settings.x_range, settings.y_range
+    physical_x, physical_y = scaled_ranges(x_range, y_range, settings.scale)
+    model_size = physical_x[1] - physical_x[0], physical_y[1] - physical_y[0]
+    fittings = settings.fittings
+    centers: tuple[tuple[float, float], ...] = ()
+    pin_height = 0.0
+    if fittings is not None:
+        pin_height = (
+            mdf_thickness if fittings.pin_height is None else fittings.pin_height
+        )
+        centers = _fitting_centers(*model_size, fittings, pin_height)
+
+    model = export_stl_pyvista(
+        expr=expression,
+        vars_list=variables,
+        output_path=None,
+        x_range=x_range,
+        y_range=y_range,
+        num_points=settings.num_points,
+        base_thickness=settings.base_thickness,
+        pin_centers=tuple((x + physical_x[0], y + physical_y[0]) for x, y in centers),
+        pin_diameter=fittings.pin_diameter if fittings is not None else 0.0,
+        pin_height=pin_height,
+        scale=settings.scale,
+        height_limits=settings.height_limits,
+    )
+    drawing = _project_board(
+        equation,
+        (x_range, y_range),
+        (variables[0], variables[1]),
+        model_size,
+        settings.base_options,
+        settings.logo_dxf_path,
+        centers,
+        fittings.hole_diameter if fittings is not None else 0.0,
+        settings.axis_intervals,
+    )
+    model_x, model_y = model_origin_on_board(
+        settings.base_options.margin_mm, settings.base_options.footer_height_mm
+    )
+    filename = sanitize_filename(equation)
+    return ProjectGeometry(
+        model,
+        drawing,
+        mdf_thickness,
+        (model_x - physical_x[0], model_y - physical_y[0]),
+        _output_dir(filename, settings.scale, settings.height_limits),
+        f"{func_name}_{filename}.stl",
+        f"base_mdf_{filename}.dxf",
+    )
+
+
+def _output_dir(
+    filename: str,
+    scale: tuple[float, float, float],
+    height_limits: tuple[float, float] | None,
+) -> Path:
+    scale_suffix = ""
+    if scale != UNIT_SCALE:
+        scale_suffix = "-scale-" + "x".join(str(float(factor)) for factor in scale)
+    height_suffix = (
+        "-z-" + "to".join(str(float(height)) for height in height_limits)
+        if height_limits is not None
+        else ""
+    )
+    return Path(f"equations/equation-{filename}{scale_suffix}{height_suffix}")
+
+
 def generate_project_files(
     equation_str: str,
     x_range: tuple[float, float] = (-25.0, 25.0),
@@ -217,100 +364,36 @@ def generate_project_files(
     axis_intervals: tuple[float, float] | None = None,
     base_options: BaseOptions = DEFAULT_BASE,
 ) -> Path:
-    func_name, var_names, expr, _, _ = parse_equation(equation_str)
-
-    if len(var_names) != 2:
-        raise ValueError(
-            "O fluxo STL + Base MDF requer 2 variáveis (ex: f(x, y)). "
-            f"Recebido: {var_names}"
-        )
-
-    if not isfinite(mdf_thickness) or mdf_thickness <= 0:
-        raise ValueError("A espessura do MDF deve ser positiva e finita.")
-
-    physical_x, physical_y = scaled_ranges(x_range, y_range, scale)
-    width_mm = physical_x[1] - physical_x[0]
-    depth_mm = physical_y[1] - physical_y[0]
-    centers: tuple[tuple[float, float], ...] = ()
-    pin_height = 0.0
-    if fittings is not None:
-        pin_height = (
-            mdf_thickness if fittings.pin_height is None else fittings.pin_height
-        )
-        centers = _fitting_centers(width_mm, depth_mm, fittings, pin_height)
-
-    board = _project_board(
-        equation_str,
-        (x_range, y_range),
-        (var_names[0], var_names[1]),
-        (width_mm, depth_mm),
-        base_options,
-        logo_dxf_path,
-        centers,
-        fittings.hole_diameter if fittings is not None else 0.0,
-        axis_intervals,
-    )
-    safe_eq_name = sanitize_filename(equation_str)
-    scale_suffix = ""
-    if scale != UNIT_SCALE:
-        scale_suffix = "-scale-" + "x".join(str(float(factor)) for factor in scale)
-    height_suffix = (
-        "-z-" + "to".join(str(float(height)) for height in height_limits)
-        if height_limits is not None
-        else ""
-    )
-    output_dir = Path(f"equations/equation-{safe_eq_name}{scale_suffix}{height_suffix}")
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    stl_path = output_dir / f"{func_name}_{safe_eq_name}.stl"
-    dxf_path = output_dir / f"base_mdf_{safe_eq_name}.dxf"
-
-    print(f"\n[1/3] Gerando malha 3D em: {stl_path}")
-    solid_mesh = export_stl_pyvista(
-        expr=expr,
-        vars_list=var_names,
-        output_path=str(stl_path),
+    settings = ProjectSettings(
+        equation=equation_str,
         x_range=x_range,
         y_range=y_range,
         num_points=num_points,
         base_thickness=base_thickness,
-        pin_centers=tuple((x + physical_x[0], y + physical_y[0]) for x, y in centers),
-        pin_diameter=fittings.pin_diameter if fittings is not None else 0.0,
-        pin_height=pin_height,
+        logo_dxf_path=logo_dxf_path,
+        fittings=fittings,
+        mdf_thickness=mdf_thickness,
         scale=scale,
         height_limits=height_limits,
+        axis_intervals=axis_intervals,
+        base_options=base_options,
     )
-
-    print(f"[2/3] Gerando base de corte laser (MDF) em: {dxf_path}")
-    board.saveas(dxf_path)
-
-    print(f"[3/3] Concluído! Arquivos salvos em '{output_dir.resolve()}'")
-    bounds = solid_mesh.bounds
-    width = bounds.x_max - bounds.x_min
-    depth = bounds.y_max - bounds.y_min
-    height = bounds.z_max - bounds.z_min
-    volume = float(solid_mesh.field_data[VOLUME_MM3][0])
-    report_measurements(
-        f"Dimensões do STL {width:.4g} × {depth:.4g} × {height:.4g} mm\n"
-        f"Volume {volume:.4g} mm³"
-    )
+    print("Gerando STL e base MDF…")
+    project = build_project(settings)
+    output_dir = project.save()
+    print(f"Arquivos salvos em '{output_dir.resolve()}'")
+    report_measurements(project.measurements)
 
     if preview:
-        show_assembly = partial(
-            preview_assembly,
-            solid_mesh=solid_mesh,
-            dxf_path=str(dxf_path),
-            x_range=physical_x,
-            y_range=physical_y,
-            margin_mm=base_options.margin_mm,
-            footer_height_mm=base_options.footer_height_mm,
-            mdf_thickness=mdf_thickness,
-        )
-        if dispatch_preview is None:
-            show_assembly()
-        else:
-            dispatch_preview(show_assembly)
+        scene = project.assembly()
 
+        def show() -> None:
+            _show_assembly(scene)
+
+        if dispatch_preview is None:
+            show()
+        else:
+            dispatch_preview(show)
     return output_dir
 
 

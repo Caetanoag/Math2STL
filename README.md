@@ -4,17 +4,34 @@ Generate STL figures from equations
 
 ## Desktop interface
 
-Run these commands from the repository root with a Python installation that
-includes Tkinter.
+Run these commands from the repository root with Python 3.12 or newer and
+Tkinter installed.
 
 ```sh
 python -m pip install -r requirements.txt
 python -m src.gui
 ```
 
-Enter an equation such as `f(x, y) = sin(x) * cos(y)` and click **Gerar STL e DXF**.
-The files are saved under `equations/`. Clear **Abrir pré-visualização 3D** to
-export without opening the 3D viewer.
+Enter an equation such as `f(x, y) = sin(x) * cos(y)` and click
+**Pré-visualizar**. The assembly opens in the **Visualização 3D** tab and is
+generated in memory. Drag to rotate, scroll to zoom and click
+**Restaurar câmera** to restore the initial view. The checkboxes control the
+model, MDF base and engravings independently.
+
+Click **Exportar STL e DXF** to save the files under `equations/`. With the
+same settings, export reuses the generated project. Use **Configuração** to
+edit the inputs and click **Pré-visualizar** again to refresh the assembly.
+
+### Desktop preview verification
+
+1. Enable **Adicionar encaixes** and **Gravar eixos**, then preview the model.
+   The application window should remain responsive during generation.
+2. Rotate and zoom the assembly, then restore the camera. Toggle each
+   component and check that the other two stay visible.
+3. Try `f(x, y) = 1/x` with the default domain. Dismiss the evaluation error,
+   correct the equation and preview again.
+4. Check that previewing leaves the output directory untouched, then export
+   and verify that it contains the STL and DXF.
 
 ## Domain and physical scale
 

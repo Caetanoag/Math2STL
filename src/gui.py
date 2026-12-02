@@ -2,20 +2,24 @@ import tkinter as tk
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
-from math import isfinite
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from typing import cast
 
 from src.base_layout import BaseOptions
 from src.dxf_exporter import DEFAULT_MDF_THICKNESS
 from src.main import (
     DEFAULT_BASE,
     DEFAULT_LOGO_PATH,
+    AssemblyGeometry,
     FittingOptions,
-    generate_project_files,
+    ProjectGeometry,
+    ProjectSettings,
+    build_project,
     parse_range,
 )
 from src.stl_exporter import UNIT_SCALE
+from src.viewport import AssemblyViewport
 
 
 def _add_fields(
@@ -42,35 +46,45 @@ def _read_fittings(
     )
 
 
-def _wait_for_export(
-    root: tk.Tk, result: Future[Path], on_done: Callable[[Future[Path]], None]
+def _wait_for_job[Result](
+    root: tk.Tk,
+    future: Future[Result],
+    on_success: Callable[[Result], None],
+    on_error: Callable[[Exception], None],
+    on_finished: Callable[[], None],
 ) -> None:
-    if result.done():
-        on_done(result)
-    else:
-        root.after(50, _wait_for_export, root, result, on_done)
-
-
-def _finish_generation(
-    button: ttk.Button,
-    status: tk.StringVar,
-    previews: list[Callable[[], None]],
-    measurements: list[str],
-    result: Future[Path],
-) -> None:
+    if not future.done():
+        root.after(50, _wait_for_job, root, future, on_success, on_error, on_finished)
+        return
     try:
-        output_dir = result.result()
-        saved = f"Arquivos salvos em {output_dir.resolve()}"
-        status.set("\n".join((saved, *measurements)))
-        for show in previews:
-            show()
+        on_success(future.result())
     except Exception as error:
-        status.set("Falha ao concluir a geração.")
-        messagebox.showerror(
-            "Erro na geração", str(error), parent=button.winfo_toplevel()
-        )
+        on_error(error)
     finally:
-        button.state(["!disabled"])
+        on_finished()
+
+
+def _prepare_preview(
+    settings: ProjectSettings,
+) -> tuple[ProjectGeometry, AssemblyGeometry]:
+    project = build_project(settings)
+    return project, project.assembly()
+
+
+def _export_project(
+    settings: ProjectSettings, previewed: tuple[ProjectSettings, ProjectGeometry] | None
+) -> tuple[Path, str]:
+    project = (
+        previewed[1]
+        if previewed is not None and previewed[0] == settings
+        else build_project(settings)
+    )
+    return project.save(), project.measurements
+
+
+def _show_saved(status: tk.StringVar, result: tuple[Path, str]) -> None:
+    output, measurements = result
+    status.set(f"Arquivos salvos em {output.resolve()}\n{measurements}")
 
 
 def _axes_controls(
@@ -189,13 +203,11 @@ def _edit_base(root: tk.Tk, options: BaseOptions, logo: str) -> tuple[BaseOption
     return options, logo
 
 
-def main() -> None:
-    root = tk.Tk()
-    root.title("math2stl")
-    root.columnconfigure(0, weight=1)
-
-    form = ttk.Frame(root, padding=16)
-    form.grid(sticky="ew")
+def _project_form(
+    root: tk.Tk,
+    notebook: ttk.Notebook,
+) -> tuple[ttk.Frame, Callable[[], ProjectSettings | None]]:
+    form = ttk.Frame(notebook, padding=16)
 
     equation = tk.StringVar(value="f(x, y) = 4 * sin(x/4) * cos(y/4)")
     x_limits = tk.StringVar(value="-20, 20")
@@ -204,8 +216,6 @@ def main() -> None:
     resolution = tk.StringVar(value="250")
     mdf_thickness = tk.StringVar(value=str(DEFAULT_MDF_THICKNESS))
     height_limits_field = tk.StringVar()
-    preview = tk.BooleanVar(value=True)
-    status = tk.StringVar()
 
     _add_fields(
         form,
@@ -268,72 +278,122 @@ def main() -> None:
         row=8, column=1, sticky="e", pady=(8, 0)
     )
 
-    def generate() -> None:
-        status.set("")
+    def read_settings() -> ProjectSettings | None:
+        z_limits = height_limits_field.get().strip()
         try:
-            x_range = parse_range(x_limits.get(), "X")
-            y_range = parse_range(y_limits.get(), "Y")
-            base_thickness = float(thickness.get())
-            if not isfinite(base_thickness) or base_thickness <= 0:
-                raise ValueError("A espessura deve ser um número positivo e finito.")
-
-            num_points = int(resolution.get())
-            if num_points < 2:
-                raise ValueError("Informe pelo menos 2 pontos por eixo.")
-
-            mdf_mm = float(mdf_thickness.get())
-            scale = (float(x_scale.get()), float(y_scale.get()), float(z_scale.get()))
-            z_limits = height_limits_field.get().strip()
-            height_limits = parse_range(z_limits, "Z") if z_limits else None
-            axis_intervals = read_axis_intervals()
-            fittings = _read_fittings(
-                use_fittings.get(),
-                pin_diameter.get(),
-                clearance.get(),
-                pin_height.get(),
-                edge_offset.get(),
+            return ProjectSettings(
+                equation=equation.get().strip(),
+                x_range=parse_range(x_limits.get(), "X"),
+                y_range=parse_range(y_limits.get(), "Y"),
+                base_thickness=float(thickness.get()),
+                num_points=int(resolution.get()),
+                mdf_thickness=float(mdf_thickness.get()),
+                scale=(
+                    float(x_scale.get()),
+                    float(y_scale.get()),
+                    float(z_scale.get()),
+                ),
+                height_limits=parse_range(z_limits, "Z") if z_limits else None,
+                axis_intervals=read_axis_intervals(),
+                fittings=_read_fittings(
+                    use_fittings.get(),
+                    pin_diameter.get(),
+                    clearance.get(),
+                    pin_height.get(),
+                    edge_offset.get(),
+                ),
+                base_options=base_options,
+                logo_dxf_path=logo_path or DEFAULT_LOGO_PATH,
             )
         except ValueError as error:
             messagebox.showerror("Campos inválidos", str(error), parent=root)
+            return None
+
+    return form, read_settings
+
+
+def _project_actions(
+    root: tk.Tk,
+    notebook: ttk.Notebook,
+    viewport: AssemblyViewport,
+    read_settings: Callable[[], ProjectSettings | None],
+    executor: ThreadPoolExecutor,
+) -> None:
+    actions = ttk.Frame(root, padding=(16, 8, 16, 12))
+    actions.grid(row=1, column=0, sticky="ew")
+    previewed: tuple[ProjectSettings, ProjectGeometry] | None = None
+    status = tk.StringVar()
+
+    def finish() -> None:
+        preview_button.state(["!disabled"])
+        export_button.state(["!disabled"])
+
+    def show_error(error: Exception) -> None:
+        status.set("Falha na geração.")
+        messagebox.showerror("Erro na geração", str(error), parent=root)
+
+    def preview() -> None:
+        settings = read_settings()
+        if settings is None:
             return
+        preview_button.state(["disabled"])
+        export_button.state(["disabled"])
+        status.set("Gerando pré-visualização…")
 
-        generate_button.state(["disabled"])
-        status.set("Gerando arquivos…")
-        previews: list[Callable[[], None]] = []
-        measurements: list[str] = []
-        result = executor.submit(
-            generate_project_files,
-            equation_str=equation.get().strip(),
-            x_range=x_range,
-            y_range=y_range,
-            num_points=num_points,
-            base_thickness=base_thickness,
-            preview=preview.get(),
-            mdf_thickness=mdf_mm,
-            fittings=fittings,
-            scale=scale,
-            height_limits=height_limits,
-            dispatch_preview=previews.append,
-            report_measurements=measurements.append,
-            axis_intervals=axis_intervals,
-            base_options=base_options,
-            logo_dxf_path=logo_path or DEFAULT_LOGO_PATH,
-        )
-        on_done = partial(
-            _finish_generation, generate_button, status, previews, measurements
-        )
-        _wait_for_export(root, result, on_done)
+        def show(result: tuple[ProjectGeometry, AssemblyGeometry]) -> None:
+            nonlocal previewed
+            project, scene = result
+            cast(Callable[[ttk.Frame], object], notebook.select)(viewport)
+            root.update_idletasks()
+            viewport.show(scene)
+            previewed = settings, project
+            status.set(project.measurements)
 
-    ttk.Checkbutton(form, text="Abrir pré-visualização 3D", variable=preview).grid(
-        row=11, column=0, sticky="w", pady=(10, 0)
-    )
-    generate_button = ttk.Button(form, text="Gerar STL e DXF", command=generate)
-    generate_button.grid(row=11, column=1, sticky="e", pady=(10, 0))
-    ttk.Label(form, textvariable=status, wraplength=400).grid(
-        row=12, column=0, columnspan=2, sticky="w", pady=(10, 0)
+        job = executor.submit(_prepare_preview, settings)
+        _wait_for_job(root, job, show, show_error, finish)
+
+    def export() -> None:
+        settings = read_settings()
+        if settings is None:
+            return
+        preview_button.state(["disabled"])
+        export_button.state(["disabled"])
+        status.set("Exportando STL e DXF…")
+
+        job = executor.submit(_export_project, settings, previewed)
+        _wait_for_job(root, job, partial(_show_saved, status), show_error, finish)
+
+    preview_button = ttk.Button(actions, text="Pré-visualizar", command=preview)
+    preview_button.grid(row=0, column=0, sticky="w", padx=(0, 8))
+    export_button = ttk.Button(actions, text="Exportar STL e DXF", command=export)
+    export_button.grid(row=0, column=1, sticky="w")
+    ttk.Label(actions, textvariable=status, wraplength=440).grid(
+        row=1, column=0, columnspan=2, sticky="w", pady=(6, 0)
     )
 
+
+def main() -> None:
+    root = tk.Tk()
+    root.title("math2stl")
+    root.columnconfigure(0, weight=1)
+    root.rowconfigure(0, weight=1)
+    root.geometry("800x690")
+    root.minsize(510, 600)
+
+    notebook = ttk.Notebook(root)
+    notebook.grid(row=0, column=0, sticky="nsew")
+    form, read_settings = _project_form(root, notebook)
+    viewport = AssemblyViewport(notebook)
+    notebook.add(form, text="Configuração")
+    notebook.add(viewport, text="Visualização 3D")
+
+    def close() -> None:
+        viewport.close()
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", close)
     with ThreadPoolExecutor(max_workers=1) as executor:
+        _project_actions(root, notebook, viewport, read_settings, executor)
         root.mainloop()
 
 
