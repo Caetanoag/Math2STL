@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import tkinter as tk
 from functools import partial
 from tkinter import ttk
