@@ -197,7 +197,7 @@ def _add_footer_engraving(
     groups: dict[str, BoundingBox2d] = {}
     if ranges_text:
         font_height = min(3.2, text_width / max(len(ranges_text) * 0.65, 1.0))
-        entities = _add_vector_text(
+        entities = add_vector_text(
             msp, ranges_text, (center_x, ranges_y), font_height, TEXT_LAYER
         )
         groups["Os intervalos"] = _bounds_2d(entities)
@@ -300,7 +300,7 @@ def _engrave_axis(
     for tick in ticks:
         along = start + tick.fraction * length
         msp.add_line(point(along, baseline), point(along, tip), dxfattribs=attributes)
-        label = _add_vector_text(
+        label = add_vector_text(
             msp,
             tick.label,
             point(along, label_center),
@@ -406,7 +406,7 @@ def _compute_footer_layout(
     return (margin_mm + (footer_height_mm * 0.50), 0.0, 0.0, 0.0)
 
 
-def _add_vector_text(
+def add_vector_text(
     msp: Modelspace,
     text: str,
     center_xy: tuple[float, float],

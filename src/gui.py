@@ -7,6 +7,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import cast
 
 from src.base_layout import BaseOptions
+from src.contour_dialog import contour_dialog
 from src.dxf_exporter import DEFAULT_MDF_THICKNESS
 from src.main import (
     DEFAULT_BASE,
@@ -16,6 +17,7 @@ from src.main import (
     ProjectGeometry,
     ProjectSettings,
     build_project,
+    export_project_contours,
     parse_range,
 )
 from src.project_files import load_project_file, save_project_file
@@ -50,8 +52,8 @@ def _read_fittings(
 def _wait_for_job[Result](
     root: tk.Tk,
     future: Future[Result],
-    on_success: Callable[[Result], None],
-    on_error: Callable[[Exception], None],
+    on_success: Callable[[Result], object],
+    on_error: Callable[[Exception], object],
     on_finished: Callable[[], None],
 ) -> None:
     if not future.done():
@@ -423,10 +425,44 @@ def _open_project(root: tk.Tk, restore: Callable[[ProjectSettings], None]) -> No
             restore(settings)
 
 
+def _open_contours(
+    root: tk.Tk,
+    read_settings: Callable[[], ProjectSettings | None],
+    executor: ThreadPoolExecutor,
+) -> None:
+    settings = read_settings()
+    if settings is None:
+        return
+
+    def export(path: Path, interval: float, on_base: bool, labels: bool) -> None:
+        job = executor.submit(
+            export_project_contours,
+            settings,
+            path,
+            interval,
+            on_base=on_base,
+            labels=labels,
+        )
+        _wait_for_job(
+            root,
+            job,
+            lambda _: messagebox.showinfo(
+                "Curvas de nível", f"Arquivo salvo em {path}", parent=root
+            ),
+            lambda error: messagebox.showerror(
+                "Erro nas curvas de nível", str(error), parent=root
+            ),
+            lambda: None,
+        )
+
+    contour_dialog(root, export)
+
+
 def _project_menu(
     root: tk.Tk,
     read_settings: Callable[[], ProjectSettings | None],
     restore: Callable[[ProjectSettings], None],
+    executor: ThreadPoolExecutor,
 ) -> None:
     filetypes = [("Projeto Math2STL", "*.json")]
     menu = tk.Menu(root)
@@ -451,6 +487,11 @@ def _project_menu(
         label="Abrir projeto…", command=partial(_open_project, root, restore)
     )
     project.add_command(label="Salvar projeto…", command=save_file)
+    project.add_separator()
+    project.add_command(
+        label="Exportar curvas de nível…",
+        command=partial(_open_contours, root, read_settings, executor),
+    )
     menu.add_cascade(label="Projeto", menu=project)
     root.configure(menu=menu)
 
@@ -474,14 +515,13 @@ def main() -> None:
         restore_settings(settings)
         cast(Callable[[ttk.Frame], object], notebook.select)(form)
 
-    _project_menu(root, read_settings, open_settings)
-
     def close() -> None:
         viewport.close()
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", close)
     with ThreadPoolExecutor(max_workers=1) as executor:
+        _project_menu(root, read_settings, open_settings, executor)
         _project_actions(root, notebook, viewport, read_settings, executor)
         root.mainloop()
 

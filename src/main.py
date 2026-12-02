@@ -1,5 +1,5 @@
 import re
-from argparse import ArgumentParser
+from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from dataclasses import dataclass
 from math import isfinite
@@ -11,6 +11,7 @@ from ezdxf.document import Drawing
 
 from src.axis_engraving import coordinate_ticks
 from src.base_layout import BaseOptions
+from src.contours import contour_drawing
 from src.dxf_exporter import (
     DEFAULT_MDF_THICKNESS,
     board_geometry,
@@ -431,6 +432,32 @@ def _add_base_arguments(parser: ArgumentParser) -> None:
     base.add_argument("--no-guide", action="store_true", help="omite a guia do modelo")
 
 
+def export_project_contours(
+    settings: ProjectSettings,
+    path: Path,
+    interval: float,
+    *,
+    on_base: bool,
+    labels: bool,
+) -> None:
+    board = build_project(settings).drawing if on_base else None
+    contour_drawing(settings, interval, board, labels=labels).saveas(path)
+
+
+def _run_cli(settings: ProjectSettings, args: Namespace) -> None:
+    if args.contours is None:
+        _generate(settings, not args.no_preview)
+        return
+    export_project_contours(
+        settings,
+        args.contours,
+        args.contour_step,
+        on_base=args.contours_on_base,
+        labels=args.contour_labels,
+    )
+    print(f"Curvas de nível salvas em '{args.contours.resolve()}'")
+
+
 def main() -> None:
     defaults = FittingOptions()
     parser = ArgumentParser(description="Gera um STL e sua base MDF em DXF.")
@@ -464,9 +491,25 @@ def main() -> None:
         help="recorta alturas finitas antes da escala Z",
     )
     _add_base_arguments(parser)
+    contours = parser.add_argument_group("Curvas de nível")
+    contours.add_argument(
+        "--contours", type=Path, metavar="DXF", help="exporta curvas de nível"
+    )
+    contours.add_argument(
+        "--contour-step",
+        type=float,
+        default=1,
+        help="intervalo em unidades matemáticas",
+    )
+    contours.add_argument(
+        "--contours-on-base", action="store_true", help="grava na base MDF"
+    )
+    contours.add_argument(
+        "--contour-labels", action="store_true", help="grava rótulos de elevação"
+    )
     args = parser.parse_args()
     if args.project is not None:
-        _generate(load_project_file(args.project), not args.no_preview)
+        _run_cli(load_project_file(args.project), args)
         return
     fittings = None
     if args.fittings:
@@ -488,14 +531,13 @@ def main() -> None:
     espessura_base = _prompt_float("Espessura mínima da base STL (mm)", 2.0)
     resolucao = _prompt_int("Resolução da grade (pontos por eixo)", 250)
 
-    generate_project_files(
-        equation_str=equacao,
+    settings = ProjectSettings(
+        equation=equacao,
         x_range=x_lim,
         y_range=y_lim,
         num_points=resolucao,
         base_thickness=espessura_base,
         logo_dxf_path=args.logo_dxf,
-        preview=not args.no_preview,
         fittings=fittings,
         mdf_thickness=args.mdf_thickness,
         scale=(args.scale_x, args.scale_y, args.scale_z),
@@ -513,6 +555,8 @@ def main() -> None:
             draw_model_guide=not args.no_guide,
         ),
     )
+
+    _run_cli(settings, args)
 
 
 if __name__ == "__main__":

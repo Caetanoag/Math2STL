@@ -141,6 +141,26 @@ validation checks the full engraving bounds against the rounded cut outline,
 mounting holes and other engravings. This can reject artwork with overlapping
 bounds even when individual paths are separate.
 
+## Contour lines
+
+Choose **Projeto → Exportar curvas de nível…** and enter the interval between
+elevations in mathematical units. Choose a separate plate or a variant of the
+MDF base. The base aligns curves with the model footprint and leaves mounting
+holes clear. Lift the model to see the engraving. The separate plate has a
+5 mm border. Optional elevation labels are omitted where space is insufficient.
+
+The curves approximate the sampled surface and use the project's sampling
+resolution and height limits. X and Y scale independently into millimeters.
+The DXF uses `GRAVACAO_CURVAS` for paths and `GRAVACAO_COTAS` for labels.
+A surface with no distinct contours produces a drawing with the plate or base
+geometry.
+
+```sh
+python -m src.main --project model.json --contours plate.dxf --contour-step 2 --contour-labels
+```
+
+Pass `--contours-on-base` to engrave the MDF base in the selected DXF.
+
 ## Mesh validation
 
 Before saving an STL, Math2STL checks for open and non-manifold edges,
