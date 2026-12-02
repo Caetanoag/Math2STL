@@ -161,6 +161,30 @@ python -m src.main --project model.json --contours plate.dxf --contour-step 2 --
 
 Pass `--contours-on-base` to engrave the MDF base in the selected DXF.
 
+## Cross sections
+
+Use **Projeto → Seção transversal…** to enter a plane
+`Ax + By + Cz = D` in mathematical coordinates. For example, enter
+`1, 0, 0, 2` for the vertical slice at `x = 2` or `0, 0, 1, 3`
+for the horizontal slice at `z = 3`. Choose **Visualizar** to inspect the
+surface, translucent plane and profile in the **Seção transversal** tab.
+Use the individual visibility controls to isolate the profile.
+
+Choose **Exportar DXF…** to save vector profiles in the plane's own
+orthogonal coordinates in millimeters. A vertical cut uses physical height
+as its second coordinate. The `SECAO_PERFIL` layer contains polylines and
+`SECAO_PONTOS` contains isolated tangent contacts. Disconnected profiles stay
+separate, coplanar regions are represented by their boundary, and empty
+sections contain no profile entities.
+
+The intersection uses the triangulated samples of the mathematical surface
+and honors the project's height limits and axis scales. Increase resolution
+when a small feature or tangent contact falls between samples.
+
+```sh
+python -m src.main --project model.json --section profile.dxf --section-plane 1 0 0 2
+```
+
 ## Mesh validation
 
 Before saving an STL, Math2STL checks for open and non-manifold edges,
