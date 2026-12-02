@@ -4,10 +4,17 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from math import isfinite
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
+from src.base_layout import BaseOptions
 from src.dxf_exporter import DEFAULT_MDF_THICKNESS
-from src.main import FittingOptions, generate_project_files, parse_range
+from src.main import (
+    DEFAULT_BASE,
+    DEFAULT_LOGO_PATH,
+    FittingOptions,
+    generate_project_files,
+    parse_range,
+)
 from src.stl_exporter import UNIT_SCALE
 
 
@@ -91,6 +98,97 @@ def _axes_controls(
     return axes_form, read_axis_intervals
 
 
+def _position_text(position: tuple[float, float] | None) -> str:
+    return "" if position is None else f"{position[0]}, {position[1]}"
+
+
+def _read_position(text: str, label: str) -> tuple[float, float] | None:
+    if not text.strip():
+        return None
+    try:
+        x, y = map(float, text.split(","))
+    except ValueError as error:
+        raise ValueError(f"Informe {label} no formato X, Y.") from error
+    return x, y
+
+
+def _edit_base(root: tk.Tk, options: BaseOptions, logo: str) -> tuple[BaseOptions, str]:
+    window = tk.Toplevel(root)
+    window.title("Configurar base MDF")
+    window.transient(root)
+    window.columnconfigure(0, weight=1)
+    form = ttk.Frame(window, padding=16)
+    form.grid(sticky="ew")
+    margin = tk.StringVar(value=str(options.margin_mm))
+    footer = tk.StringVar(value=str(options.footer_height_mm))
+    radius = tk.StringVar(value=str(options.corner_radius_mm))
+    equation_center = tk.StringVar(value=_position_text(options.equation_center_mm))
+    logo_center = tk.StringVar(value=_position_text(options.logo_center_mm))
+    logo_path = tk.StringVar(value=logo)
+    _add_fields(
+        form,
+        (
+            ("Margem (mm)", margin),
+            ("Altura do rodapé (mm)", footer),
+            ("Raio dos cantos (mm)", radius),
+            ("Centro da equação (X, Y em mm)", equation_center),
+            ("Centro da logo (X, Y em mm)", logo_center),
+            ("DXF da logo (vazio = padrão)", logo_path),
+        ),
+    )
+    ttk.Label(form, text="Centros vazios usam as posições automáticas.").grid(
+        row=6, column=0, columnspan=2, sticky="w", pady=(4, 8)
+    )
+    engraving = (
+        ("Equação", tk.BooleanVar(value=options.draw_equation)),
+        ("Domínios", tk.BooleanVar(value=options.draw_ranges)),
+        ("Logo", tk.BooleanVar(value=options.draw_logo)),
+        ("Guia do modelo", tk.BooleanVar(value=options.draw_model_guide)),
+    )
+    for row, (label, variable) in enumerate(engraving, start=7):
+        ttk.Checkbutton(form, text=label, variable=variable).grid(
+            row=row, column=0, sticky="w"
+        )
+
+    def choose_logo() -> None:
+        chosen = filedialog.askopenfilename(
+            parent=window, title="Selecionar logo", filetypes=[("DXF", "*.dxf")]
+        )
+        if chosen:
+            logo_path.set(chosen)
+
+    def save() -> None:
+        nonlocal options, logo
+        try:
+            equation_on, ranges_on, logo_on, guide_on = (
+                value.get() for _, value in engraving
+            )
+            options = BaseOptions(
+                margin_mm=float(margin.get()),
+                footer_height_mm=float(footer.get()),
+                corner_radius_mm=float(radius.get()),
+                equation_center_mm=_read_position(equation_center.get(), "a equação"),
+                logo_center_mm=_read_position(logo_center.get(), "a logo"),
+                draw_equation=equation_on,
+                draw_ranges=ranges_on,
+                draw_logo=logo_on,
+                draw_model_guide=guide_on,
+            )
+        except ValueError as error:
+            messagebox.showerror("Campos inválidos", str(error), parent=window)
+            return
+        logo = logo_path.get().strip()
+        window.destroy()
+
+    ttk.Button(form, text="Selecionar DXF…", command=choose_logo).grid(
+        row=5, column=2, padx=(8, 0)
+    )
+    ttk.Button(form, text="Aplicar", command=save).grid(row=11, column=1, sticky="e")
+    window.grab_set()
+    root.wait_window(window)
+    return options, logo
+
+
 def main() -> None:
     root = tk.Tk()
     root.title("math2stl")
@@ -159,6 +257,17 @@ def main() -> None:
     axes_form, read_axis_intervals = _axes_controls(form)
     axes_form.grid(row=10, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
+    base_options = DEFAULT_BASE
+    logo_path = ""
+
+    def configure_base() -> None:
+        nonlocal base_options, logo_path
+        base_options, logo_path = _edit_base(root, base_options, logo_path)
+
+    ttk.Button(form, text="Configurar base MDF…", command=configure_base).grid(
+        row=8, column=1, sticky="e", pady=(8, 0)
+    )
+
     def generate() -> None:
         status.set("")
         try:
@@ -207,6 +316,8 @@ def main() -> None:
             dispatch_preview=previews.append,
             report_measurements=measurements.append,
             axis_intervals=axis_intervals,
+            base_options=base_options,
+            logo_dxf_path=logo_path or DEFAULT_LOGO_PATH,
         )
         on_done = partial(
             _finish_generation, generate_button, status, previews, measurements
