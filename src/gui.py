@@ -19,10 +19,14 @@ from src.main import (
     FittingOptions,
     ProjectGeometry,
     ProjectSettings,
+    SurfaceOutputOptions,
+    build_parametric_project,
     build_project,
     export_project_contours,
     parse_range,
 )
+from src.parametric import ParametricSurface
+from src.parametric_dialog import parametric_dialog
 from src.project_files import load_project_file, save_project_file
 from src.section_dialog import section_dialog
 from src.stl_exporter import UNIT_SCALE
@@ -512,12 +516,82 @@ def _open_section(
     section_dialog(root, run)
 
 
+def _run_surface_job(
+    root: tk.Tk,
+    notebook: ttk.Notebook,
+    viewport: AssemblyViewport,
+    executor: ThreadPoolExecutor,
+    build: Callable[[], ProjectGeometry],
+    *,
+    export: bool,
+) -> None:
+    def prepare() -> tuple[AssemblyGeometry, str]:
+        project = build()
+        scene = project.assembly()
+        if export:
+            path = project.save()
+            message = project.measurements + f"\nArquivos salvos em {path.resolve()}"
+        else:
+            message = project.measurements
+        return scene, message
+
+    def show(result: tuple[AssemblyGeometry, str]) -> None:
+        scene, message = result
+        cast(Callable[[ttk.Frame], object], notebook.select)(viewport)
+        root.update_idletasks()
+        viewport.show(scene)
+        messagebox.showinfo("Superfície", message, parent=root)
+
+    _wait_for_job(
+        root,
+        executor.submit(prepare),
+        show,
+        lambda error: messagebox.showerror(
+            "Erro na superfície", str(error), parent=root
+        ),
+        lambda: None,
+    )
+
+
+def _open_parametric(
+    root: tk.Tk,
+    notebook: ttk.Notebook,
+    viewport: AssemblyViewport,
+    read_settings: Callable[[], ProjectSettings | None],
+    executor: ThreadPoolExecutor,
+) -> None:
+    settings = read_settings()
+    if settings is None:
+        return
+
+    def run(spec: ParametricSurface, with_base: bool, export: bool) -> None:
+        options = SurfaceOutputOptions(
+            scale=settings.scale,
+            with_base=with_base,
+            fittings=settings.fittings,
+            mdf_thickness=settings.mdf_thickness,
+            base_options=settings.base_options,
+            logo=settings.logo_dxf_path,
+        )
+        _run_surface_job(
+            root,
+            notebook,
+            viewport,
+            executor,
+            partial(build_parametric_project, spec, options),
+            export=export,
+        )
+
+    parametric_dialog(root, run)
+
+
 def _project_menu(
     root: tk.Tk,
     read_settings: Callable[[], ProjectSettings | None],
     restore: Callable[[ProjectSettings], None],
     executor: ThreadPoolExecutor,
     open_section: Callable[[], None],
+    open_parametric: Callable[[], None],
 ) -> None:
     filetypes = [("Projeto Math2STL", "*.json")]
     menu = tk.Menu(root)
@@ -548,6 +622,7 @@ def _project_menu(
         command=partial(_open_contours, root, read_settings, executor),
     )
     project.add_command(label="Seção transversal…", command=open_section)
+    project.add_command(label="Superfície paramétrica…", command=open_parametric)
     menu.add_cascade(label="Projeto", menu=project)
     root.configure(menu=menu)
 
@@ -595,6 +670,9 @@ def main() -> None:
             executor,
             partial(
                 _open_section, root, notebook, section_view, read_settings, executor
+            ),
+            partial(
+                _open_parametric, root, notebook, viewport, read_settings, executor
             ),
         )
         _project_actions(root, notebook, viewport, read_settings, executor)
