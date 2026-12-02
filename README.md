@@ -39,9 +39,10 @@ edit the inputs and click **Pré-visualizar** again to refresh the assembly.
 ## Project files
 
 Use **Projeto → Salvar projeto…** to save the current configuration and
-**Projeto → Abrir projeto…** to restore it. The version 1 JSON file stores
+**Projeto → Abrir projeto…** to restore it. The version 2 JSON file stores
 the equation, domains, resolution, scaling, height limits, dimensions, base
-and engraving settings, and mounting options. STL and DXF geometry is
+and engraving settings, mounting options, and the adaptive mesh settings.
+Version 1 projects load with uniform meshing. STL and DXF geometry is
 generated from these settings. Custom logo paths are relative to the JSON
 file. Keep the DXF logo at the same relative path when moving the project.
 Project files support 2 to 1,000 points per axis and up to 256 KiB of
@@ -68,8 +69,8 @@ python -m src.main --project model.json --no-preview
 Run `python -m src.main --help` to see the available options. Ordinary
 exports write both files under `equations/equation-<expression>/` in the
 current working directory. The STL name includes the function name, and the
-DXF name starts with `base_mdf_`. Non-default axis scales and height limits
-add suffixes to the directory name. Repeated exports to the same path replace
+DXF name starts with `base_mdf_`. Non-default axis scales, height limits, and
+adaptive settings add suffixes to the directory name. Repeated exports to the same path replace
 the existing files. Contour and section commands write to the DXF path
 you supply.
 
@@ -287,6 +288,35 @@ non-isolated stationary sets can yield inconclusive results.
 
 ```sh
 python -m src.main --project model.json --analyze --tangent-at 1 1
+```
+
+## Adaptive mesh
+
+For explicit surfaces, leave **Erro adaptativo** empty to use the uniform
+baseline. To subdivide only where needed, enter a vertical tolerance in
+physical millimeters and a maximum depth from 1 to 9. The adaptive sampling
+grid has `2^depth + 1` points per axis. The mesher checks sampled heights
+against local planes and shares edge vertices between coarse and fine
+regions. It preserves the closed underside and mounting alignment.
+
+```sh
+python -m src.main --project model.json --adaptive-error 0.05 --adaptive-depth 7 --no-preview
+```
+
+The tolerance applies at the sampled points. Features between samples can
+require a higher depth. The following sample run uses a 0.05 mm tolerance
+and measures maximum height error on a separate 257 × 257 reference grid.
+
+| Surface | Mesh | Triangles | Median seconds | Max error (mm) |
+| --- | --- | ---: | ---: | ---: |
+| Plane | Adaptive | 12 | 0.005 | 0 |
+| Plane | Uniform, same sampling depth | 66,560 | 0.096 | 0 |
+| Localized peak | Adaptive | 7,848 | 0.032 | 0.0162 |
+| Localized peak | Uniform, same sampling depth | 66,560 | 0.087 | 0.0152 |
+| Localized peak | Uniform, similar triangle budget | 7,740 | 0.015 | 0.1334 |
+
+```sh
+python -m benchmarks.adaptive_mesh
 ```
 
 ## Mesh validation
