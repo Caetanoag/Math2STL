@@ -69,7 +69,7 @@ class AssemblyViewport(ttk.Frame):
             self._plotter = pv.Plotter(off_screen=True)
             self._plotter.renderer.set_background("#edf2f8")
         plotter = self._plotter
-        plotter.clear()
+        plotter.renderer.clear_actors()
         self._actors.clear()
         meshes = (scene.model, scene.board, scene.engravings)
         for (label, color), mesh in zip(COMPONENTS, meshes, strict=True):
