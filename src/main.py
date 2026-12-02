@@ -1,7 +1,7 @@
 import re
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path
@@ -10,6 +10,7 @@ from typing import cast
 import pyvista as pv
 from ezdxf.document import Drawing
 
+from src.adaptive_mesh import AdaptiveOptions
 from src.axis_engraving import coordinate_ticks
 from src.base_layout import BaseOptions
 from src.contours import contour_drawing
@@ -292,6 +293,7 @@ def build_project(settings: ProjectSettings) -> ProjectGeometry:
         pin_height=pin_height,
         scale=settings.scale,
         height_limits=settings.height_limits,
+        adaptive=settings.adaptive,
     )
     drawing = _project_board(
         equation,
@@ -313,7 +315,9 @@ def build_project(settings: ProjectSettings) -> ProjectGeometry:
         drawing,
         mdf_thickness,
         (model_x - physical_x[0], model_y - physical_y[0]),
-        _output_dir(filename, settings.scale, settings.height_limits),
+        _output_dir(
+            filename, settings.scale, settings.height_limits, settings.adaptive
+        ),
         f"{func_name}_{filename}.stl",
         f"base_mdf_{filename}.dxf",
     )
@@ -433,6 +437,7 @@ def _output_dir(
     filename: str,
     scale: tuple[float, float, float],
     height_limits: tuple[float, float] | None,
+    adaptive: AdaptiveOptions | None,
 ) -> Path:
     scale_suffix = ""
     if scale != UNIT_SCALE:
@@ -442,7 +447,14 @@ def _output_dir(
         if height_limits is not None
         else ""
     )
-    return Path(f"equations/equation-{filename}{scale_suffix}{height_suffix}")
+    adaptive_suffix = (
+        f"-adaptive-{adaptive.error_mm:g}-d{adaptive.max_depth}"
+        if adaptive is not None
+        else ""
+    )
+    return Path(
+        f"equations/equation-{filename}{scale_suffix}{height_suffix}{adaptive_suffix}"
+    )
 
 
 def generate_project_files(
@@ -462,6 +474,7 @@ def generate_project_files(
     report_measurements: Callable[[str], None] = print,
     axis_intervals: tuple[float, float] | None = None,
     base_options: BaseOptions = DEFAULT_BASE,
+    adaptive: AdaptiveOptions | None = None,
 ) -> Path:
     settings = ProjectSettings(
         equation=equation_str,
@@ -476,6 +489,7 @@ def generate_project_files(
         height_limits=height_limits,
         axis_intervals=axis_intervals,
         base_options=base_options,
+        adaptive=adaptive,
     )
     return _generate(settings, preview, dispatch_preview, report_measurements)
 
@@ -668,10 +682,26 @@ def _run_surface_cli(args: Namespace, fittings: FittingOptions | None) -> None:
         _show_assembly(project.assembly())
 
 
+def _adaptive_from_args(args: Namespace) -> AdaptiveOptions | None:
+    if args.adaptive_error is None:
+        return None
+    depth = 7 if args.adaptive_depth is None else args.adaptive_depth
+    return AdaptiveOptions(args.adaptive_error, depth)
+
+
 def _validate_cli_modes(args: Namespace, parser: ArgumentParser) -> None:
     modes = sum(value is not None for value in (args.parametric, args.implicit))
     if modes > 1 or (
-        modes and any((args.project, args.section, args.contours, args.analyze))
+        modes
+        and any(
+            (
+                args.project,
+                args.section,
+                args.contours,
+                args.analyze,
+                args.adaptive_error is not None,
+            )
+        )
     ):
         parser.error("--parametric e --implicit devem ser executados separadamente.")
     if sum((args.section is not None, args.contours is not None, args.analyze)) > 1:
@@ -680,6 +710,8 @@ def _validate_cli_modes(args: Namespace, parser: ArgumentParser) -> None:
         )
     if args.tangent_at is not None and not args.analyze:
         parser.error("--tangent-at requer --analyze.")
+    if args.adaptive_depth is not None and args.adaptive_error is None:
+        parser.error("--adaptive-depth requer --adaptive-error.")
 
 
 def main() -> None:
@@ -748,12 +780,23 @@ def main() -> None:
         "--analyze", action="store_true", help="calcula derivadas e pontos críticos"
     )
     analysis.add_argument("--tangent-at", type=float, nargs=2, metavar=("X", "Y"))
+    mesh = parser.add_argument_group("Malha explícita")
+    mesh.add_argument(
+        "--adaptive-error", type=float, metavar="MM", help="erro vertical adaptativo"
+    )
+    mesh.add_argument(
+        "--adaptive-depth", type=int, help="limite de subdivisões (1 a 9)"
+    )
     _add_parametric_arguments(parser)
     _add_implicit_arguments(parser)
     args = parser.parse_args()
     _validate_cli_modes(args, parser)
+    adaptive = _adaptive_from_args(args)
     if args.project is not None:
-        _run_cli(load_project_file(args.project), args)
+        loaded = load_project_file(args.project)
+        _run_cli(
+            replace(loaded, adaptive=adaptive) if adaptive is not None else loaded, args
+        )
         return
     fittings = None
     if args.fittings:
@@ -792,6 +835,7 @@ def main() -> None:
         height_limits=tuple(args.height_limits) if args.height_limits else None,
         axis_intervals=tuple(args.axis_ticks) if args.axis_ticks else None,
         base_options=_base_options_from_args(args),
+        adaptive=adaptive,
     )
 
     _run_cli(settings, args)

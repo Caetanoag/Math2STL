@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from src.adaptive_mesh import AdaptiveOptions
 from src.base_layout import BaseOptions
 from src.dxf_exporter import DEFAULT_MDF_THICKNESS
 from src.stl_exporter import UNIT_SCALE
@@ -37,3 +38,4 @@ class ProjectSettings:
     height_limits: tuple[float, float] | None = None
     axis_intervals: tuple[float, float] | None = None
     base_options: BaseOptions = DEFAULT_BASE
+    adaptive: AdaptiveOptions | None = None

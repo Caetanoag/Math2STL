@@ -45,7 +45,7 @@ class ProjectFileTests(TestCase):
             )
             save_project_file(Path("model.json"), settings)
             serialized = json.loads(Path("model.json").read_text())
-            assert serialized["version"] == 1
+            assert serialized["version"] == 2
             assert serialized["settings"]["logo_dxf_path"] == {"file": "art.dxf"}
             assert load_project_file(Path("model.json")) == settings
             with (
