@@ -270,6 +270,25 @@ For example, try `Max(abs(x)-15,abs(y)-15,abs(z)-6)` with `--fittings`.
 The guide and holes follow the sampled support area. STL and optional DXF
 files are written under `equations/implicit-<id>/`.
 
+## Surface analysis
+
+Choose **Projeto → Analisar superfície…** to see the symbolic partial
+derivatives and gradient of the original explicit equation. Enter an optional
+`X, Y` point in mathematical units to display its tangent plane. The **Análise**
+tab shows the mathematical surface and the points found by the analysis.
+The view applies the physical axis scales and uses the original surface
+before the manufacturing height limits.
+
+The search covers stationary points in the interior of both domains. Small
+polynomial systems can return exact roots. Other equations use a bounded
+numerical search, which can miss roots. The Hessian classifies supported
+points as local minima, maxima or saddles. Degenerate Hessians and
+non-isolated stationary sets can yield inconclusive results.
+
+```sh
+python -m src.main --project model.json --analyze --tangent-at 1 1
+```
+
 ## Mesh validation
 
 Before saving an STL, Math2STL checks for open and non-manifold edges,
