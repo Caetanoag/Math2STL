@@ -9,6 +9,7 @@ from typing import cast
 
 import pyvista as pv
 
+from src.axis_engraving import coordinate_ticks
 from src.dxf_exporter import (
     DEFAULT_MDF_THICKNESS,
     export_mdf_base_dxf,
@@ -164,6 +165,7 @@ def generate_project_files(
     dispatch_preview: Callable[[Callable[[], None]], None] | None = None,
     height_limits: tuple[float, float] | None = None,
     report_measurements: Callable[[str], None] = print,
+    axis_intervals: tuple[float, float] | None = None,
 ) -> Path:
     func_name, var_names, expr, _, _ = parse_equation(equation_str)
 
@@ -177,6 +179,14 @@ def generate_project_files(
         raise ValueError("A espessura do MDF deve ser positiva e finita.")
 
     physical_x, physical_y = scaled_ranges(x_range, y_range, scale)
+    axis_ticks = (
+        (
+            coordinate_ticks(x_range, axis_intervals[0]),
+            coordinate_ticks(y_range, axis_intervals[1]),
+        )
+        if axis_intervals is not None
+        else None
+    )
     width_mm = physical_x[1] - physical_x[0]
     depth_mm = physical_y[1] - physical_y[0]
     centers: tuple[tuple[float, float], ...] = ()
@@ -244,6 +254,7 @@ def generate_project_files(
         logo_scale=None,
         hole_centers=centers,
         hole_diameter=fittings.hole_diameter if fittings is not None else 0.0,
+        axis_ticks=axis_ticks,
     )
 
     print(f"[3/3] Concluído! Arquivos salvos em '{output_dir.resolve()}'")
@@ -289,6 +300,13 @@ def main() -> None:
     parser.add_argument("--scale-y", type=float, default=UNIT_SCALE[1])
     parser.add_argument("--scale-z", type=float, default=UNIT_SCALE[2])
     parser.add_argument(
+        "--axis-ticks",
+        nargs=2,
+        type=float,
+        metavar=("X", "Y"),
+        help="grava eixos com estes intervalos de marcação em unidades matemáticas",
+    )
+    parser.add_argument(
         "--height-limits",
         nargs=2,
         type=float,
@@ -328,6 +346,7 @@ def main() -> None:
         mdf_thickness=args.mdf_thickness,
         scale=(args.scale_x, args.scale_y, args.scale_z),
         height_limits=tuple(args.height_limits) if args.height_limits else None,
+        axis_intervals=tuple(args.axis_ticks) if args.axis_ticks else None,
     )
 
 
