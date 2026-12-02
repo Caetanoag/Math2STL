@@ -60,10 +60,21 @@ def _build_pinned_base(
     return surfaces
 
 
+def _validate_sampling(
+    num_variables: int, num_points: int, base_thickness: float
+) -> None:
+    if num_variables != 2:
+        raise ValueError(f"Esperadas 2 variáveis, recebeu {num_variables}.")
+    if num_points < 2:
+        raise ValueError("O STL requer ao menos dois pontos por eixo.")
+    if not isfinite(base_thickness) or base_thickness <= 0:
+        raise ValueError("A espessura da base STL deve ser positiva e finita.")
+
+
 def export_stl_pyvista(
     expr: sp.Expr,
     vars_list: list[str] | list[sp.Symbol],
-    output_path: str = "modelo.stl",
+    output_path: str | None = "modelo.stl",
     x_range: tuple[float, float] = (-10, 10),
     y_range: tuple[float, float] = (-10, 10),
     num_points: int = 200,
@@ -75,13 +86,8 @@ def export_stl_pyvista(
     scale: tuple[float, float, float] = UNIT_SCALE,
     height_limits: tuple[float, float] | None = None,
 ) -> pv.PolyData:
-    """Sample in the mathematical domain and export with pins positioned in mm."""
-    if len(vars_list) != 2:
-        raise ValueError(f"Esperadas 2 variáveis, recebeu {len(vars_list)}.")
-    if num_points < 2:
-        raise ValueError("O STL requer ao menos dois pontos por eixo.")
-    if not isfinite(base_thickness) or base_thickness <= 0:
-        raise ValueError("A espessura da base STL deve ser positiva e finita.")
+    """Build the solid in mm, saving it only when a path is supplied."""
+    _validate_sampling(len(vars_list), num_points, base_thickness)
 
     physical_x, physical_y = scaled_ranges(x_range, y_range, scale)
     x_vals = np.linspace(*physical_x, num_points, dtype=np.float32)
@@ -128,5 +134,6 @@ def export_stl_pyvista(
     if pin_centers:
         solid.field_data[BODY_BOTTOM_Z] = [body_bottom_z]
 
-    solid.save(output_path)
+    if output_path is not None:
+        solid.save(output_path)
     return solid
