@@ -18,14 +18,15 @@ from ezdxf.enums import TextEntityAlignment
 from ezdxf.filemanagement import new as ezdxf_new
 from ezdxf.filemanagement import readfile as ezdxf_readfile
 from ezdxf.layouts.layout import Modelspace
-from ezdxf.query import EntityQuery
 from numpy.typing import NDArray
 
+from src.axis_engraving import AxisTick
 from src.equation_engraving import fit_equation_paths
 from src.mesh_geometry import circular_rim, triangulate_profile, validate_closed_solid
 
 DEFAULT_MDF_THICKNESS = 3.0
 FITTING_CUT_LAYER = "CORTE_ENCAIXES"
+AXIS_ENGRAVING_LAYER = "GRAVACAO_EIXOS"
 
 
 def model_origin_on_board(
@@ -48,6 +49,7 @@ def export_mdf_base_dxf(
     *,
     hole_centers: tuple[tuple[float, float], ...] = (),
     hole_diameter: float = 0.0,
+    axis_ticks: tuple[tuple[AxisTick, ...], tuple[AxisTick, ...]] | None = None,
 ) -> None:
     """Export the board; hole centers are relative to the model's lower-left corner."""
     model_w, model_h = model_size_mm
@@ -143,7 +145,80 @@ def export_mdf_base_dxf(
         (margin_mm, model_y),
         footer_entities,
     )
+    if axis_ticks is not None:
+        doc.layers.add(AXIS_ENGRAVING_LAYER, color=4)
+        _add_axis_engraving(msp, (model_x, model_y), model_size_mm, axis_ticks)
     doc.saveas(output_path)
+
+
+def _add_axis_engraving(
+    msp: Modelspace,
+    origin: tuple[float, float],
+    size: tuple[float, float],
+    ticks: tuple[tuple[AxisTick, ...], tuple[AxisTick, ...]],
+) -> None:
+    left, bottom = origin
+    width, depth = size
+    top = bottom + depth
+    margin = left
+    if margin < 3:
+        raise ValueError("A gravação dos eixos requer margem de pelo menos 3 mm.")
+
+    # Keep the complete engraving clear of the assembled model and its holes.
+    x_band = (top + margin * 0.18, top + margin * 0.35, top + margin * 0.66)
+    y_band = (left - margin * 0.18, left - margin * 0.35, left - margin * 0.66)
+    _engrave_axis(msp, left, width, x_band, margin, ticks[0], horizontal=True)
+    _engrave_axis(msp, bottom, depth, y_band, margin, ticks[1], horizontal=False)
+
+
+def _engrave_axis(
+    msp: Modelspace,
+    start: float,
+    length: float,
+    band: tuple[float, float, float],
+    margin: float,
+    ticks: tuple[AxisTick, ...],
+    *,
+    horizontal: bool,
+) -> None:
+    def point(along: float, across: float) -> tuple[float, float]:
+        return (along, across) if horizontal else (across, along)
+
+    baseline, tip, label_center = band
+    attributes = {"layer": AXIS_ENGRAVING_LAYER}
+    msp.add_line(
+        point(start, baseline), point(start + length, baseline), dxfattribs=attributes
+    )
+    last_label_end = start - margin * 0.17
+    clearance = min(0.5, margin * 0.05)
+    across_low, across_high = sorted(
+        (tip + clearance, baseline + margin * 0.74)
+        if horizontal
+        else (tip - clearance, baseline - margin * 0.74)
+    )
+    for tick in ticks:
+        along = start + tick.fraction * length
+        msp.add_line(point(along, baseline), point(along, tip), dxfattribs=attributes)
+        label = _add_vector_text(
+            msp,
+            tick.label,
+            point(along, label_center),
+            min(2.4, margin * 0.19),
+            AXIS_ENGRAVING_LAYER,
+        )
+        bounds = bbox.extents(label)
+        along_min, across_min = point(bounds.extmin.x, bounds.extmin.y)
+        along_max, across_max = point(bounds.extmax.x, bounds.extmax.y)
+        if (
+            along_min < last_label_end + clearance
+            or along_max > start + length + margin * 0.17
+            or across_min < across_low
+            or across_max > across_high
+        ):
+            for entity in label:
+                msp.delete_entity(entity)
+        else:
+            last_label_end = along_max
 
 
 def _add_equation_engraving(
@@ -221,7 +296,7 @@ def _add_vector_text(
     center_xy: tuple[float, float],
     height: float,
     layer: str,
-) -> EntityQuery:
+) -> list[DXFGraphic]:
     """Generate closed LWPOLYLINE outlines and HATCH fills with islands preserved."""
     temp_text = msp.add_text(
         text,
@@ -230,11 +305,14 @@ def _add_vector_text(
     )
     temp_text.set_placement(center_xy, align=TextEntityAlignment.MIDDLE_CENTER)
 
-    created_entities = text2path.explode(
-        temp_text,
-        kind=text2path.Kind.HATCHES | text2path.Kind.LWPOLYLINES,
-        target=msp,
-    )
+    created_entities = [
+        cast(DXFGraphic, entity)
+        for entity in text2path.explode(
+            temp_text,
+            kind=text2path.Kind.HATCHES | text2path.Kind.LWPOLYLINES,
+            target=msp,
+        )
+    ]
     for ent in created_entities:
         ent.dxf.layer = layer
     return created_entities
