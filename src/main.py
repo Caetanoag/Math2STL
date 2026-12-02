@@ -841,8 +841,12 @@ def main() -> None:
     _run_cli(settings, args)
 
 
-if __name__ == "__main__":
+def cli() -> None:
     try:
         main()
     except ValueError as error:
         raise SystemExit(f"Erro: {error}") from None
+
+
+if __name__ == "__main__":
+    cli()

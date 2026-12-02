@@ -1,3 +1,41 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "math2stl"
+version = "0.1.0"
+description = "Generate STL mathematical solids and DXF assembly layouts"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+dynamic = ["dependencies"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.urls]
+Repository = "https://github.com/Caetanoag/Math2STL"
+
+[project.scripts]
+math2stl = "src.main:cli"
+math2stl-desktop = "src.desktop:main"
+
+[project.gui-scripts]
+math2stl-gui = "src.gui:main"
+
+[tool.setuptools]
+packages = ["src"]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.package-data]
+src = ["assets/logo.dxf", "assets/math2stl.desktop.in"]
+
 [tool.ruff]
 line-length = 88
 target-version = "py312" # Ajuste para a versão do seu projeto

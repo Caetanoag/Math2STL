@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Math2STL
+Comment=Generate mathematical solids and laser-cut layouts
+Comment[pt_BR]=Gera sólidos matemáticos e bases para corte a laser
+Exec={exec_line}
+Path={workdir}
+Icon=applications-education
+Terminal=false
+Categories=Education;Math;
+X-Math2STL-Managed=true

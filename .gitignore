@@ -2,3 +2,8 @@
 py-env/
 __pycache__
 equations/
+
+build/
+dist/
+*.egg-info/
+.venv/
