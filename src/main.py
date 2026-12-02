@@ -19,6 +19,19 @@ from src.dxf_exporter import (
     model_origin_on_board,
 )
 from src.parser import parse_equation
+from src.project_files import load_project_file
+from src.project_settings import (
+    DEFAULT_BASE as DEFAULT_BASE,
+)
+from src.project_settings import (
+    DEFAULT_LOGO_PATH as DEFAULT_LOGO_PATH,
+)
+from src.project_settings import (
+    FittingOptions as FittingOptions,
+)
+from src.project_settings import (
+    ProjectSettings as ProjectSettings,
+)
 from src.stl_exporter import (
     BODY_BOTTOM_Z,
     UNIT_SCALE,
@@ -26,23 +39,6 @@ from src.stl_exporter import (
     export_stl_pyvista,
     scaled_ranges,
 )
-
-DEFAULT_BASE = BaseOptions()
-DEFAULT_LOGO_PATH = str(Path(__file__).resolve().parents[1] / "assets" / "logo.dxf")
-
-
-@dataclass(frozen=True)
-class FittingOptions:
-    """Mounting dimensions in mm. The pin height defaults to the MDF thickness."""
-
-    pin_diameter: float = 4.0
-    diametral_clearance: float = 0.2
-    pin_height: float | None = None
-    edge_offset: float = 5.0
-
-    @property
-    def hole_diameter(self) -> float:
-        return self.pin_diameter + self.diametral_clearance
 
 
 def _fitting_centers(
@@ -66,22 +62,6 @@ def _fitting_centers(
     return tuple(
         (x, y) for x in (offset, width - offset) for y in (offset, depth - offset)
     )
-
-
-@dataclass(frozen=True)
-class ProjectSettings:
-    equation: str
-    x_range: tuple[float, float] = (-25.0, 25.0)
-    y_range: tuple[float, float] = (-25.0, 25.0)
-    num_points: int = 200
-    base_thickness: float = 2.0
-    logo_dxf_path: str | None = DEFAULT_LOGO_PATH
-    fittings: FittingOptions | None = None
-    mdf_thickness: float = DEFAULT_MDF_THICKNESS
-    scale: tuple[float, float, float] = UNIT_SCALE
-    height_limits: tuple[float, float] | None = None
-    axis_intervals: tuple[float, float] | None = None
-    base_options: BaseOptions = DEFAULT_BASE
 
 
 @dataclass(frozen=True)
@@ -378,6 +358,15 @@ def generate_project_files(
         axis_intervals=axis_intervals,
         base_options=base_options,
     )
+    return _generate(settings, preview, dispatch_preview, report_measurements)
+
+
+def _generate(
+    settings: ProjectSettings,
+    preview: bool,
+    dispatch_preview: Callable[[Callable[[], None]], None] | None = None,
+    report_measurements: Callable[[str], None] = print,
+) -> Path:
     print("Gerando STL e base MDF…")
     project = build_project(settings)
     output_dir = project.save()
@@ -445,6 +434,12 @@ def _add_base_arguments(parser: ArgumentParser) -> None:
 def main() -> None:
     defaults = FittingOptions()
     parser = ArgumentParser(description="Gera um STL e sua base MDF em DXF.")
+    parser.add_argument(
+        "--project", type=Path, help="regenera arquivos de um projeto JSON"
+    )
+    parser.add_argument(
+        "--no-preview", action="store_true", help="exporta sem abrir a visualização"
+    )
     parser.add_argument("--fittings", action="store_true", help="adiciona os encaixes")
     parser.add_argument("--mdf-thickness", type=float, default=DEFAULT_MDF_THICKNESS)
     parser.add_argument("--pin-diameter", type=float, default=defaults.pin_diameter)
@@ -470,6 +465,9 @@ def main() -> None:
     )
     _add_base_arguments(parser)
     args = parser.parse_args()
+    if args.project is not None:
+        _generate(load_project_file(args.project), not args.no_preview)
+        return
     fittings = None
     if args.fittings:
         fittings = FittingOptions(
@@ -497,7 +495,7 @@ def main() -> None:
         num_points=resolucao,
         base_thickness=espessura_base,
         logo_dxf_path=args.logo_dxf,
-        preview=True,
+        preview=not args.no_preview,
         fittings=fittings,
         mdf_thickness=args.mdf_thickness,
         scale=(args.scale_x, args.scale_y, args.scale_z),

@@ -18,6 +18,7 @@ from src.main import (
     build_project,
     parse_range,
 )
+from src.project_files import load_project_file, save_project_file
 from src.stl_exporter import UNIT_SCALE
 from src.viewport import AssemblyViewport
 
@@ -89,7 +90,11 @@ def _show_saved(status: tk.StringVar, result: tuple[Path, str]) -> None:
 
 def _axes_controls(
     form: ttk.Frame,
-) -> tuple[ttk.Frame, Callable[[], tuple[float, float] | None]]:
+) -> tuple[
+    ttk.Frame,
+    Callable[[], tuple[float, float] | None],
+    Callable[[tuple[float, float] | None], None],
+]:
     axes_form = ttk.Frame(form)
     engrave_axes = tk.BooleanVar()
     x_interval = tk.StringVar(value="5")
@@ -109,7 +114,13 @@ def _axes_controls(
                 raise ValueError("Informe intervalos numéricos para X e Y.") from error
         return None
 
-    return axes_form, read_axis_intervals
+    def restore(intervals: tuple[float, float] | None) -> None:
+        engrave_axes.set(intervals is not None)
+        x, y = intervals if intervals is not None else (5, 5)
+        x_interval.set(str(x))
+        y_interval.set(str(y))
+
+    return axes_form, read_axis_intervals, restore
 
 
 def _position_text(position: tuple[float, float] | None) -> str:
@@ -126,7 +137,9 @@ def _read_position(text: str, label: str) -> tuple[float, float] | None:
     return x, y
 
 
-def _edit_base(root: tk.Tk, options: BaseOptions, logo: str) -> tuple[BaseOptions, str]:
+def _edit_base(
+    root: tk.Tk, options: BaseOptions, logo: str | None
+) -> tuple[BaseOptions, str | None]:
     window = tk.Toplevel(root)
     window.title("Configurar base MDF")
     window.transient(root)
@@ -138,7 +151,7 @@ def _edit_base(root: tk.Tk, options: BaseOptions, logo: str) -> tuple[BaseOption
     radius = tk.StringVar(value=str(options.corner_radius_mm))
     equation_center = tk.StringVar(value=_position_text(options.equation_center_mm))
     logo_center = tk.StringVar(value=_position_text(options.logo_center_mm))
-    logo_path = tk.StringVar(value=logo)
+    logo_path = tk.StringVar(value=logo if logo != DEFAULT_LOGO_PATH and logo else "")
     _add_fields(
         form,
         (
@@ -191,7 +204,7 @@ def _edit_base(root: tk.Tk, options: BaseOptions, logo: str) -> tuple[BaseOption
         except ValueError as error:
             messagebox.showerror("Campos inválidos", str(error), parent=window)
             return
-        logo = logo_path.get().strip()
+        logo = logo_path.get().strip() or DEFAULT_LOGO_PATH
         window.destroy()
 
     ttk.Button(form, text="Selecionar DXF…", command=choose_logo).grid(
@@ -206,7 +219,9 @@ def _edit_base(root: tk.Tk, options: BaseOptions, logo: str) -> tuple[BaseOption
 def _project_form(
     root: tk.Tk,
     notebook: ttk.Notebook,
-) -> tuple[ttk.Frame, Callable[[], ProjectSettings | None]]:
+) -> tuple[
+    ttk.Frame, Callable[[], ProjectSettings | None], Callable[[ProjectSettings], None]
+]:
     form = ttk.Frame(notebook, padding=16)
 
     equation = tk.StringVar(value="f(x, y) = 4 * sin(x/4) * cos(y/4)")
@@ -264,11 +279,11 @@ def _project_form(
         form, text="Adicionar encaixes", variable=use_fittings, command=toggle_fittings
     ).grid(row=8, column=0, sticky="w", pady=(8, 0))
 
-    axes_form, read_axis_intervals = _axes_controls(form)
+    axes_form, read_axis_intervals, restore_axes = _axes_controls(form)
     axes_form.grid(row=10, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
     base_options = DEFAULT_BASE
-    logo_path = ""
+    logo_path: str | None = DEFAULT_LOGO_PATH
 
     def configure_base() -> None:
         nonlocal base_options, logo_path
@@ -303,13 +318,36 @@ def _project_form(
                     edge_offset.get(),
                 ),
                 base_options=base_options,
-                logo_dxf_path=logo_path or DEFAULT_LOGO_PATH,
+                logo_dxf_path=logo_path,
             )
         except ValueError as error:
             messagebox.showerror("Campos inválidos", str(error), parent=root)
             return None
 
-    return form, read_settings
+    def restore(settings: ProjectSettings) -> None:
+        nonlocal base_options, logo_path
+        equation.set(settings.equation)
+        x_limits.set(_position_text(settings.x_range))
+        y_limits.set(_position_text(settings.y_range))
+        thickness.set(str(settings.base_thickness))
+        resolution.set(str(settings.num_points))
+        mdf_thickness.set(str(settings.mdf_thickness))
+        height_limits_field.set(_position_text(settings.height_limits))
+        for field, factor in zip(
+            (x_scale, y_scale, z_scale), settings.scale, strict=True
+        ):
+            field.set(str(factor))
+        fitting = settings.fittings or defaults
+        use_fittings.set(settings.fittings is not None)
+        pin_diameter.set(str(fitting.pin_diameter))
+        clearance.set(str(fitting.diametral_clearance))
+        pin_height.set("" if fitting.pin_height is None else str(fitting.pin_height))
+        edge_offset.set(str(fitting.edge_offset))
+        toggle_fittings()
+        restore_axes(settings.axis_intervals)
+        base_options, logo_path = settings.base_options, settings.logo_dxf_path
+
+    return form, read_settings, restore
 
 
 def _project_actions(
@@ -372,6 +410,51 @@ def _project_actions(
     )
 
 
+def _open_project(root: tk.Tk, restore: Callable[[ProjectSettings], None]) -> None:
+    filename = filedialog.askopenfilename(
+        parent=root, filetypes=[("Projeto Math2STL", "*.json")]
+    )
+    if filename:
+        try:
+            settings = load_project_file(Path(filename))
+        except ValueError as error:
+            messagebox.showerror("Erro ao abrir projeto", str(error), parent=root)
+        else:
+            restore(settings)
+
+
+def _project_menu(
+    root: tk.Tk,
+    read_settings: Callable[[], ProjectSettings | None],
+    restore: Callable[[ProjectSettings], None],
+) -> None:
+    filetypes = [("Projeto Math2STL", "*.json")]
+    menu = tk.Menu(root)
+    project = tk.Menu(menu, tearoff=False)
+
+    def save_file() -> None:
+        settings = read_settings()
+        if settings is None:
+            return
+        filename = filedialog.asksaveasfilename(
+            parent=root,
+            filetypes=filetypes,
+            defaultextension=".json",
+        )
+        if filename:
+            try:
+                save_project_file(Path(filename), settings)
+            except (OSError, ValueError) as error:
+                messagebox.showerror("Erro ao salvar projeto", str(error), parent=root)
+
+    project.add_command(
+        label="Abrir projeto…", command=partial(_open_project, root, restore)
+    )
+    project.add_command(label="Salvar projeto…", command=save_file)
+    menu.add_cascade(label="Projeto", menu=project)
+    root.configure(menu=menu)
+
+
 def main() -> None:
     root = tk.Tk()
     root.title("math2stl")
@@ -382,10 +465,16 @@ def main() -> None:
 
     notebook = ttk.Notebook(root)
     notebook.grid(row=0, column=0, sticky="nsew")
-    form, read_settings = _project_form(root, notebook)
+    form, read_settings, restore_settings = _project_form(root, notebook)
     viewport = AssemblyViewport(notebook)
     notebook.add(form, text="Configuração")
     notebook.add(viewport, text="Visualização 3D")
+
+    def open_settings(settings: ProjectSettings) -> None:
+        restore_settings(settings)
+        cast(Callable[[ttk.Frame], object], notebook.select)(form)
+
+    _project_menu(root, read_settings, open_settings)
 
     def close() -> None:
         viewport.close()

@@ -33,6 +33,21 @@ edit the inputs and click **Pré-visualizar** again to refresh the assembly.
 4. Check that previewing leaves the output directory untouched, then export
    and verify that it contains the STL and DXF.
 
+## Project files
+
+Use **Projeto → Salvar projeto…** to save the current configuration and
+**Projeto → Abrir projeto…** to restore it. The version 1 JSON file stores
+the equation, domains, resolution, scaling, height limits, dimensions, base
+and engraving settings, and mounting options. It stores custom logo paths
+relative to the JSON file. Keep the DXF logo at the same relative path when
+moving the project. Saved projects support 2 to 1,000 points per axis.
+
+To regenerate STL and DXF directly from the saved settings:
+
+```sh
+python -m src.main --project model.json --no-preview
+```
+
 ## Domain and physical scale
 
 The X and Y domains determine where the equation is sampled. The X, Y, and Z
