@@ -21,6 +21,12 @@ Extract the entire archive and keep `_internal` beside the executables. On
 Linux, the GUI requires a desktop session and OpenGL drivers. Each release
 includes `SHA256SUMS` for checking the downloads.
 
+On Linux, run `./math2stl --install-desktop` from the extracted directory to
+add **Math2STL** to your application menu. The shortcut is installed for your
+user and exports go to `~/equations/` when you start the app from the menu.
+Run the install command again if you move the extracted directory. Use
+`./math2stl --remove-desktop` to remove the shortcut.
+
 ### Publish a version
 
 Set `[project].version` in `pyproject.toml` and push a matching tag on the
