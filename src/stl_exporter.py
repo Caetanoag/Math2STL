@@ -32,7 +32,7 @@ def scaled_ranges(
     return physical_x, physical_y
 
 
-def _build_pinned_base(
+def build_pinned_base(
     boundary: pv.PolyData,
     body_bottom_z: float,
     pin_centers: tuple[tuple[float, float], ...],
@@ -120,7 +120,7 @@ def export_stl_pyvista(
     if pin_centers:
         # Use the Z coordinate already stored on the wall seam at STL precision.
         body_bottom_z = float(walls.points[boundary.n_points, 2])
-        underside = _build_pinned_base(
+        underside = build_pinned_base(
             boundary, body_bottom_z, pin_centers, pin_diameter, pin_height
         )
     else:
