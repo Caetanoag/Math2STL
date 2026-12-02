@@ -6,8 +6,11 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import cast
 
+import pyvista as pv
+
 from src.base_layout import BaseOptions
 from src.contour_dialog import contour_dialog
+from src.cross_sections import SectionPlane, cross_section
 from src.dxf_exporter import DEFAULT_MDF_THICKNESS
 from src.main import (
     DEFAULT_BASE,
@@ -21,6 +24,7 @@ from src.main import (
     parse_range,
 )
 from src.project_files import load_project_file, save_project_file
+from src.section_dialog import section_dialog
 from src.stl_exporter import UNIT_SCALE
 from src.viewport import AssemblyViewport
 
@@ -458,11 +462,62 @@ def _open_contours(
     contour_dialog(root, export)
 
 
+def _open_section(
+    root: tk.Tk,
+    notebook: ttk.Notebook,
+    viewport: AssemblyViewport,
+    read_settings: Callable[[], ProjectSettings | None],
+    executor: ThreadPoolExecutor,
+) -> None:
+    settings = read_settings()
+    if settings is None:
+        return
+
+    def run(plane: SectionPlane, path: Path | None) -> None:
+        def prepare() -> tuple[tuple[pv.PolyData | None, ...], bool]:
+            section = cross_section(settings, plane)
+            if path is not None:
+                section.drawing().saveas(path)
+            return (
+                (section.surface, section.plane, section.profile_mesh),
+                bool(section.paths or len(section.contacts)),
+            )
+
+        def show(result: tuple[tuple[pv.PolyData | None, ...], bool]) -> None:
+            meshes, has_section = result
+            cast(Callable[[ttk.Frame], object], notebook.select)(viewport)
+            root.update_idletasks()
+            viewport.show_meshes(meshes)
+            if path is not None:
+                messagebox.showinfo(
+                    "Seção transversal", f"Arquivo salvo em {path}", parent=root
+                )
+            if not has_section:
+                messagebox.showinfo(
+                    "Seção transversal",
+                    "O plano não intercepta a superfície amostrada.",
+                    parent=root,
+                )
+
+        _wait_for_job(
+            root,
+            executor.submit(prepare),
+            show,
+            lambda error: messagebox.showerror(
+                "Erro na seção", str(error), parent=root
+            ),
+            lambda: None,
+        )
+
+    section_dialog(root, run)
+
+
 def _project_menu(
     root: tk.Tk,
     read_settings: Callable[[], ProjectSettings | None],
     restore: Callable[[ProjectSettings], None],
     executor: ThreadPoolExecutor,
+    open_section: Callable[[], None],
 ) -> None:
     filetypes = [("Projeto Math2STL", "*.json")]
     menu = tk.Menu(root)
@@ -492,6 +547,7 @@ def _project_menu(
         label="Exportar curvas de nível…",
         command=partial(_open_contours, root, read_settings, executor),
     )
+    project.add_command(label="Seção transversal…", command=open_section)
     menu.add_cascade(label="Projeto", menu=project)
     root.configure(menu=menu)
 
@@ -510,6 +566,16 @@ def main() -> None:
     viewport = AssemblyViewport(notebook)
     notebook.add(form, text="Configuração")
     notebook.add(viewport, text="Visualização 3D")
+    section_view = AssemblyViewport(
+        notebook,
+        components=(
+            ("Superfície", "#4a90e2"),
+            ("Plano", "#f6c453"),
+            ("Perfil", "#b71532"),
+        ),
+        opacities=(1.0, 0.35, 1.0),
+    )
+    notebook.add(section_view, text="Seção transversal")
 
     def open_settings(settings: ProjectSettings) -> None:
         restore_settings(settings)
@@ -517,11 +583,20 @@ def main() -> None:
 
     def close() -> None:
         viewport.close()
+        section_view.close()
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", close)
     with ThreadPoolExecutor(max_workers=1) as executor:
-        _project_menu(root, read_settings, open_settings, executor)
+        _project_menu(
+            root,
+            read_settings,
+            open_settings,
+            executor,
+            partial(
+                _open_section, root, notebook, section_view, read_settings, executor
+            ),
+        )
         _project_actions(root, notebook, viewport, read_settings, executor)
         root.mainloop()
 

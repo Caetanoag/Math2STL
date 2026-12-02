@@ -16,8 +16,15 @@ COMPONENTS = (
 class AssemblyViewport(ttk.Frame):
     """Display VTK's offscreen render in Tk without a second native window."""
 
-    def __init__(self, parent: ttk.Notebook) -> None:
+    def __init__(
+        self,
+        parent: ttk.Notebook,
+        components: tuple[tuple[str, str], ...] = COMPONENTS,
+        opacities: tuple[float, ...] = (1.0, 1.0, 1.0),
+    ) -> None:
         super().__init__(parent, padding=12)
+        self._components = components
+        self._opacities = opacities
         self._plotter: pv.Plotter | None = None
         self._bounds: tuple[float, ...] | None = None
         self._actors: dict[str, pv.Actor] = {}
@@ -41,7 +48,7 @@ class AssemblyViewport(ttk.Frame):
 
         controls = ttk.Frame(self)
         controls.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        for label, _ in COMPONENTS:
+        for label, _ in self._components:
             enabled = tk.BooleanVar(value=True)
             toggle = ttk.Checkbutton(
                 controls,
@@ -65,19 +72,28 @@ class AssemblyViewport(ttk.Frame):
         )
 
     def show(self, scene: AssemblyGeometry) -> None:
+        self.show_meshes((scene.model, scene.board, scene.engravings))
+
+    def show_meshes(self, meshes: tuple[pv.PolyData | None, ...]) -> None:
         if self._plotter is None:
             self._plotter = pv.Plotter(off_screen=True)
             self._plotter.renderer.set_background("#edf2f8")
         plotter = self._plotter
         plotter.renderer.clear_actors()
         self._actors.clear()
-        meshes = (scene.model, scene.board, scene.engravings)
-        for (label, color), mesh in zip(COMPONENTS, meshes, strict=True):
+        for (label, color), mesh, opacity in zip(
+            self._components, meshes, self._opacities, strict=True
+        ):
             if mesh is None or not mesh.n_points:
                 self._toggles[label].state(["disabled"])
                 continue
             self._actors[label] = plotter.add_mesh(
-                mesh, color=color, line_width=2, render=False
+                mesh,
+                color=color,
+                opacity=opacity,
+                line_width=3,
+                point_size=9,
+                render=False,
             )
             self._toggles[label].state(["!disabled"])
         self._bounds = tuple(plotter.bounds)
