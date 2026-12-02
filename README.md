@@ -1,19 +1,40 @@
 # Math2STL
 
-Math2STL turns explicit surfaces of the form `z = f(x, y)` into STL solids for
-3D printing and DXF layouts for laser-cut MDF bases. The desktop app previews
-the assembly before export and can generate contour maps and cross sections
-from the same equation.
+Math2STL turns explicit, parametric, and implicit surfaces into STL solids for
+3D printing. It generates DXF layouts for supported MDF bases and previews
+the assembly before export. Explicit surfaces also support contour maps,
+cross sections, and symbolic analysis.
+
+## Install on Linux
+
+Use Python 3.12 or newer with Tkinter and a graphics stack for PyVista/VTK.
+The package is tested on Ubuntu Linux with Python 3.12 and 3.14. On Ubuntu,
+the `python3-tk` package provides Tkinter for the system Python.
+
+From a checkout, install the app into a virtual environment.
+
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+math2stl --help
+math2stl-gui
+```
+
+To install a built distribution instead, use
+`python -m pip install ./math2stl-0.1.0-py3-none-any.whl` with the downloaded
+wheel. The wheel includes the default DXF logo and desktop launcher template.
+
+Run `math2stl-desktop` from the same environment to add **Math2STL** to your
+Linux application menu. The launcher uses that environment's interpreter and
+starts in your home directory, so ordinary exports land in
+`~/equations/` when launched from the menu. Run `math2stl-desktop --remove`
+to remove the menu entry.
 
 ## Desktop interface
 
-Run these commands from the repository root with Python 3.12 or newer and
-Tkinter installed.
-
-```sh
-python -m pip install -r requirements.txt
-python -m src.gui
-```
+Start the installed GUI with `math2stl-gui`. A checkout with the runtime
+dependencies installed also supports `python -m src.gui`.
 
 Enter an equation such as `f(x, y) = sin(x) * cos(y)` and click
 **Pré-visualizar**. The assembly opens in the **Visualização 3D** tab and is
@@ -50,7 +71,8 @@ UTF-8 JSON.
 
 ## Terminal and output files
 
-Start an interactive export and press Enter at each prompt to use the
+The installed `math2stl` command takes the same options as
+`python -m src.main`. Start an interactive export and press Enter at each prompt to use the
 defaults. The default equation is `f(x, y) = 4 * sin(x/4) * cos(y/4)`, with
 domains from −20 to 20 and 250 sample points per axis.
 
@@ -341,6 +363,14 @@ python -m unittest discover -s tests
 ruff check .
 python -m mypy src
 ```
+
+## Distribution artifacts
+
+Install the build frontend with `python -m pip install build` and run
+`python -m build` from the repository root to produce a wheel and source
+archive in `dist/`. The **Distribution** workflow also builds both files,
+tests a clean wheel installation on Linux, and uploads `math2stl-dist`
+in GitHub Actions for pull requests, main builds, and version tags.
 
 ## LICENSE
 
