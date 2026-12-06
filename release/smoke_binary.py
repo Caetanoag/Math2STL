@@ -35,11 +35,12 @@ def _verify_bundle(bundle: Path, output: Path) -> None:
     cli = bundle / f"math2stl{suffix}"
     gui = bundle / f"math2stl-gui{suffix}"
     env = os.environ.copy()
-    for variable in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH"):
+    for variable in ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONHOME", "PYTHONPATH"):
         env.pop(variable, None)
     if sys.platform.startswith("linux"):
+        _verify_linux_libraries(bundle)
         _verify_desktop_launcher(cli, gui, output, env)
-    subprocess.run(  # noqa: S603 - run the executable freshly built by CI
+    cli_result = subprocess.run(  # noqa: S603 - freshly built executable
         [str(cli), "--no-preview"],
         input="\n" * 5,
         encoding="utf-8",
@@ -47,7 +48,9 @@ def _verify_bundle(bundle: Path, output: Path) -> None:
         cwd=output,
         check=True,
         timeout=90,
+        stderr=subprocess.PIPE,
     )
+    _verify_startup_stderr(cli_result.stderr)
     generated = output / "equations"
     if not list(generated.rglob("*.stl")):
         raise RuntimeError("The bundled CLI did not generate an STL.")
@@ -56,13 +59,39 @@ def _verify_bundle(bundle: Path, output: Path) -> None:
         'INSERT[layer=="GRAVACAO_LOGO"]'
     ):
         raise RuntimeError("The bundled CLI did not export a valid DXF with its logo.")
-    subprocess.run(  # noqa: S603 - run the executable freshly built by CI
+    gui_result = subprocess.run(  # noqa: S603 - freshly built executable
         [str(gui), "--smoke-gui"],
         env=env,
         cwd=output,
         check=True,
         timeout=90,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+        errors="replace",
     )
+    _verify_startup_stderr(gui_result.stderr)
+
+
+def _verify_linux_libraries(bundle: Path) -> None:
+    for name in ("libfontconfig.so.1", "libstdc++.so.6", "libX11.so.6"):
+        if any(bundle.rglob(name)):
+            raise RuntimeError(f"The archive must use the system {name}.")
+
+
+def _verify_startup_stderr(stderr: str) -> None:
+    if stderr:
+        print(stderr, file=sys.stderr, end="")
+    if sys.platform.startswith("linux") and any(
+        error in stderr
+        for error in (
+            "FcConfigSetWarningFlags",
+            "Fontconfig error:",
+            "Could not find a decent config",
+            "Failed to initialize OpenGL functions",
+            "Xlib is not thread-safe",
+        )
+    ):
+        raise RuntimeError("The bundled application reported a graphics startup error.")
 
 
 def _verify_desktop_launcher(
