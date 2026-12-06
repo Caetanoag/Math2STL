@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules, copy_metadata
@@ -13,6 +14,13 @@ analysis = Analysis(
     ],
     hiddenimports=collect_submodules("vtkmodules"),
 )
+# Host Mesa, XWayland and Fontconfig must use compatible system libraries.
+if sys.platform.startswith("linux"):
+    host_libraries = {"libfontconfig.so.1", "libstdc++.so.6", "libX11.so.6"}
+    analysis.binaries = [
+        entry for entry in analysis.binaries
+        if Path(entry[0]).name not in host_libraries
+    ]
 modules = PYZ(analysis.pure)
 cli = EXE(
     modules, analysis.scripts, [],
