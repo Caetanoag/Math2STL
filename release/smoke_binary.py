@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess  # noqa: S404
 import sys
+import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -37,6 +38,7 @@ def _verify_bundle(bundle: Path, output: Path) -> None:
     env = os.environ.copy()
     for variable in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH"):
         env.pop(variable, None)
+    _verify_version(cli, output, env)
     if sys.platform.startswith("linux"):
         _verify_desktop_launcher(cli, gui, output, env)
     subprocess.run(  # noqa: S603 - run the executable freshly built by CI
@@ -65,6 +67,22 @@ def _verify_bundle(bundle: Path, output: Path) -> None:
     )
 
 
+def _verify_version(cli: Path, output: Path, env: dict[str, str]) -> None:
+    with (Path(__file__).resolve().parents[1] / "pyproject.toml").open("rb") as config:
+        version = tomllib.load(config)["project"]["version"]
+    result = subprocess.run(  # noqa: S603 - run the executable freshly built by CI
+        [str(cli), "--version"],
+        cwd=output,
+        env=env,
+        check=True,
+        timeout=30,
+        capture_output=True,
+        encoding="utf-8",
+    )
+    if result.stdout.strip() != f"Math2STL {version}":
+        raise RuntimeError("The packaged executable reports an incorrect version.")
+
+
 def _verify_desktop_launcher(
     cli: Path, gui: Path, output: Path, env: dict[str, str]
 ) -> None:
@@ -88,6 +106,14 @@ def _verify_desktop_launcher(
     )
     if entry.exists():
         raise RuntimeError("The bundled CLI did not remove the shortcut.")
+    subprocess.run(  # noqa: S603 - run the executable freshly built by CI
+        [str(cli), "--install-desktop"], cwd=output, env=env, check=True, timeout=30
+    )
+    subprocess.run(  # noqa: S603 - verify removal alias
+        [str(cli), "--uninstall-desktop"], cwd=output, env=env, check=True, timeout=30
+    )
+    if entry.exists():
+        raise RuntimeError("The uninstall alias did not remove the shortcut.")
     print("Bundled Linux desktop shortcut installation and removal passed.")
 
 
