@@ -21,6 +21,10 @@ if sys.platform.startswith("linux"):
         entry for entry in analysis.binaries
         if not Path(entry[0]).name.startswith(host_libraries)
     ]
+    analysis.datas = [
+        entry for entry in analysis.datas
+        if not Path(entry[0]).name.startswith(host_libraries)
+    ]
 modules = PYZ(analysis.pure)
 cli = EXE(
     modules, analysis.scripts, [],
