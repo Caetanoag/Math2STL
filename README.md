@@ -10,7 +10,7 @@ An open-source desktop and command-line application for mathematical surface mod
 
 [Download](https://github.com/Caetanoag/Math2STL/releases) · [Features](#features) · [Getting started](#getting-started) · [Documentation](docs/REFERENCE.md)
 
-<img src="assets/mount_with_logo.png" alt="Mathematical surface mounted on a custom MDF base" width="900">
+<img src="assets/mount_with_paraelio_logo.png" alt="Mathematical surface mounted on a custom MDF base" width="900">
 
 </div>
 
@@ -22,22 +22,22 @@ The application combines an interactive 3D interface, symbolic analysis and a co
 
 ## Features
 
-| Mathematical modeling | Digital fabrication | Surface analysis |
-| --- | --- | --- |
-| Explicit, parametric and implicit surfaces | STL solids and DXF layouts | Symbolic partial derivatives and gradient |
-| Independent domains and axis scales | Custom MDF bases and mounting pins | Critical points and Hessian classification |
-| Uniform and adaptive meshing | Equation, logo and axis engraving | Tangent planes, contours and cross sections |
-| Configurable sampling resolution | Interactive assembly preview | DXF contour and section export |
+| Mathematical modeling                      | Digital fabrication                | Surface analysis                            |
+| ------------------------------------------ | ---------------------------------- | ------------------------------------------- |
+| Explicit, parametric and implicit surfaces | STL solids and DXF layouts         | Symbolic partial derivatives and gradient   |
+| Independent domains and axis scales        | Custom MDF bases and mounting pins | Critical points and Hessian classification  |
+| Uniform and adaptive meshing               | Equation, logo and axis engraving  | Tangent planes, contours and cross sections |
+| Configurable sampling resolution           | Interactive assembly preview       | DXF contour and section export              |
 
 ### Mathematical modeling
 
 Define surfaces using three mathematical representations:
 
-| Representation | Example |
-| --- | --- |
-| Explicit | $z=\sin(x)\cos(y)$ |
-| Parametric | $(x,y,z)=(20\sin u\cos v,20\sin u\sin v,20\cos u)$ |
-| Implicit | $x^2+y^2+z^2=225$ |
+| Representation | Example                                            |
+| -------------- | -------------------------------------------------- |
+| Explicit       | $z=\sin(x)\cos(y)$                                 |
+| Parametric     | $(x,y,z)=(20\sin u\cos v,20\sin u\sin v,20\cos u)$ |
+| Implicit       | $x^2+y^2+z^2=225$                                  |
 
 Control the sampling domain, resolution and physical scale of each axis. Explicit surfaces also support height clipping and adaptive mesh refinement.
 
@@ -72,11 +72,11 @@ Intersect explicit surfaces with arbitrary planes of the form $Ax+By+Cz=D$. Insp
 
 Download the archive for your platform from [GitHub Releases](https://github.com/Caetanoag/Math2STL/releases). Python and application dependencies are bundled.
 
-| Platform | Archive suffix | Desktop | CLI |
-| --- | --- | --- | --- |
-| Linux x86-64 | `linux-x86_64.tar.gz` | `./math2stl-gui` | `./math2stl` |
-| Linux ARM64 | `linux-aarch64.tar.gz` | `./math2stl-gui` | `./math2stl` |
-| Windows x64 | `windows-x86_64.zip` | `math2stl-gui.exe` | `math2stl.exe` |
+| Platform     | Archive suffix         | Desktop            | CLI            |
+| ------------ | ---------------------- | ------------------ | -------------- |
+| Linux x86-64 | `linux-x86_64.tar.gz`  | `./math2stl-gui`   | `./math2stl`   |
+| Linux ARM64  | `linux-aarch64.tar.gz` | `./math2stl-gui`   | `./math2stl`   |
+| Windows x64  | `windows-x86_64.zip`   | `math2stl-gui.exe` | `math2stl.exe` |
 
 Extract the entire archive, keeping `_internal` beside the executables. Linux desktop use requires a graphical session and OpenGL drivers. Release archives can be verified using `SHA256SUMS`.
 
@@ -137,13 +137,13 @@ For explicit surfaces, adaptive meshing refines regions according to a configura
 
 In the following sample benchmark, both adaptive meshes use a tolerance of 0.05 mm. Maximum height error is measured on a separate 257 × 257 reference grid.
 
-| Surface | Mesh | Triangles | Max error (mm) |
-| --- | --- | ---: | ---: |
-| Plane | Adaptive | 12 | 0 |
-| Plane | Uniform, same sampling depth | 66,560 | 0 |
-| Localized peak | Adaptive | 7,848 | 0.0162 |
-| Localized peak | Uniform, same sampling depth | 66,560 | 0.0152 |
-| Localized peak | Uniform, similar triangle budget | 7,740 | 0.1334 |
+| Surface        | Mesh                             | Triangles | Max error (mm) |
+| -------------- | -------------------------------- | --------: | -------------: |
+| Plane          | Adaptive                         |        12 |              0 |
+| Plane          | Uniform, same sampling depth     |    66,560 |              0 |
+| Localized peak | Adaptive                         |     7,848 |         0.0162 |
+| Localized peak | Uniform, same sampling depth     |    66,560 |         0.0152 |
+| Localized peak | Uniform, similar triangle budget |     7,740 |         0.1334 |
 
 Reproduce the benchmark with `python -m benchmarks.adaptive_mesh`.
 
