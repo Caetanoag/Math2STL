@@ -12,6 +12,7 @@ analysis = Analysis(
         (str(root / "src" / "assets" / "logo.dxf"), "src/assets"),
         (str(root / "src" / "assets" / "math2stl.desktop.in"), "src/assets"),
         *copy_metadata("pyvista"),
+        (str(root / "pyproject.toml"), "."),
     ],
     hiddenimports=collect_submodules("vtkmodules"),
 )

@@ -84,7 +84,11 @@ On Linux, optionally install an application menu entry:
 
 ```sh
 ./math2stl --install-desktop
+./math2stl --uninstall-desktop
+./math2stl --version
 ```
+
+`--remove-desktop` is also supported. The shortcut points to the extracted GUI executable; reinstall the shortcut if you move the extracted directory.
 
 ### Install from source (Linux)
 
