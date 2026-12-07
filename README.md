@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/banner.svg" alt="Math2STL banner" width="100%">
+
 # Math2STL
 
 **From mathematical equations to physical models.**
