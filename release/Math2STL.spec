@@ -1,3 +1,5 @@
+import platform
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules, copy_metadata
@@ -13,6 +15,21 @@ analysis = Analysis(
     ],
     hiddenimports=collect_submodules("vtkmodules"),
 )
+# Host Mesa, XWayland and Fontconfig must use compatible system libraries.
+# The conda-built aarch64 VTK requires a newer libstdc++ than older hosts ship,
+# so that library stays bundled there.
+if sys.platform.startswith("linux"):
+    host_libraries = ("libfontconfig.so.1", "libX11.so.6")
+    if platform.machine() == "x86_64":
+        host_libraries += ("libstdc++.so.6",)
+    analysis.binaries = [
+        entry for entry in analysis.binaries
+        if not Path(entry[0]).name.startswith(host_libraries)
+    ]
+    analysis.datas = [
+        entry for entry in analysis.datas
+        if not Path(entry[0]).name.startswith(host_libraries)
+    ]
 modules = PYZ(analysis.pure)
 cli = EXE(
     modules, analysis.scripts, [],
