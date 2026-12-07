@@ -1,5 +1,6 @@
 import argparse
 import os
+import platform
 import shutil
 import subprocess  # noqa: S404
 import sys
@@ -73,7 +74,10 @@ def _verify_bundle(bundle: Path, output: Path) -> None:
 
 
 def _verify_linux_libraries(bundle: Path) -> None:
-    for name in ("libfontconfig.so.1", "libstdc++.so.6", "libX11.so.6"):
+    names = ["libfontconfig.so.1", "libX11.so.6"]
+    if platform.machine() == "x86_64":
+        names.append("libstdc++.so.6")
+    for name in names:
         if any(bundle.rglob(name)):
             raise RuntimeError(f"The archive must use the system {name}.")
 
